@@ -1,0 +1,150 @@
+imports:
+  Person: Domain.Types.Person
+  Merchant: Domain.Types.Merchant
+  UTCTime: Kernel.Prelude
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  ServiceTierType: Domain.Types.Common
+  VehicleCategory: Domain.Types.VehicleCategory
+  VehicleVariant: Domain.Types.VehicleVariant
+  UpgradedTier: Domain.Types.UpgradedTier
+  Value: Data.Aeson
+  MediaFile: IssueManagement.Domain.Types.MediaFile
+  VehicleOwnership: Dashboard.Common.VehicleOwnership
+  VehicleType: Domain.Types.FleetOwnership
+  Lockable: Domain.Types.Lockable
+Vehicle:
+  tableName: vehicle
+
+  types:
+    RegistrationCategory:
+      enum: "COMMERCIAL,PERSONAL,OTHER,PUBLIC"
+      derive: "HttpInstance"
+    VehicleAPIEntity:
+      driverId: Id Person
+      variant: VehicleVariant
+      serviceTierType: Maybe ServiceTierType
+      model: Text
+      color: Text
+      vehicleName: Maybe Text
+      registrationNo: Text
+      category: Maybe VehicleCategory
+      capacity: Maybe Int
+      createdAt: UTCTime
+      vehicleImageId: Maybe (Id MediaFile)
+      vehicleOwnership: Maybe VehicleOwnership
+      vehicleType: Maybe VehicleType
+
+  fields:
+    driverId: Id Person
+    merchantId: Id Merchant
+    variant: VehicleVariant|NoRelation
+    model: Text
+    color: Text
+    vehicleName: Maybe Text
+    registrationNo: Text
+    capacity: Maybe Int
+    category: Maybe VehicleCategory|NoRelation
+    make: Maybe Text
+    size: Maybe Text
+    energyType: Maybe Text
+    registrationCategory: Maybe RegistrationCategory
+    vehicleClass: Text
+    airConditioned: Lockable (Maybe Bool)
+    downgradeReason: Maybe Text
+    oxygen: Maybe Bool
+    ventilator: Maybe Bool
+    luggageCapacity: Maybe Int
+    mYManufacturing: Maybe Day
+    vehicleRating: Maybe Double
+    vehicleRatingRemark: Maybe Text
+    selectedServiceTiers: "Lockable [ServiceTierType]"
+    selectedAutoAcceptTiers: "Lockable (Maybe [ServiceTierType])"
+    vehicleTags: Maybe [Text]
+    ruleBasedUpgradeTiers: Maybe [UpgradedTier]
+    vehicleImageId: Maybe (Id MediaFile)
+    exemptParkingFee: Maybe Bool # ops-set; drops fp.parkingCharge for this vehicle in zones that opted into the exemption
+
+  beamType:
+    airConditioned: Maybe Bool
+    selectedServiceTiers: "[ServiceTierType]"
+    selectedAutoAcceptTiers: Maybe [ServiceTierType]
+    ruleBasedUpgradeTiers: Maybe Value
+  fromTType:
+    airConditioned: Domain.Types.Lockable.lockable|I
+    selectedServiceTiers: Domain.Types.Lockable.lockable|I
+    selectedAutoAcceptTiers: Domain.Types.Lockable.lockable|I
+    category: Domain.Types.VehicleVariant.getVehicleCategory category variant |E
+    ruleBasedUpgradeTiers: |-
+      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< ruleBasedUpgradeTiers|E
+  toTType:
+    airConditioned: Domain.Types.Lockable.ownValue|I
+    selectedServiceTiers: Domain.Types.Lockable.ownValue|I
+    selectedAutoAcceptTiers: Domain.Types.Lockable.ownValue|I
+    ruleBasedUpgradeTiers: Kernel.Prelude.toJSON <$> ruleBasedUpgradeTiers|E
+  default:
+    selectedServiceTiers: "'{}'"
+    exemptParkingFee: "false"
+
+  sqlType:
+    selectedServiceTiers: text[]
+    selectedAutoAcceptTiers: text[]
+    ruleBasedUpgradeTiers: "json"
+
+  constraints:
+    driverId: PrimaryKey
+    registrationNo: SecondaryKey
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
+
+  excludedDefaultQueries:
+    - create
+    - createMany
+    - updateByPrimaryKey
+
+  queries:
+    findById:
+      kvFunction: findOneWithKV
+      where: driverId
+    findByRegistrationNo:
+      kvFunction: findOneWithKV
+      where: registrationNo
+    updateVehicleName:
+      kvFunction: updateWithKV
+      params: [vehicleName]
+      where: driverId
+    updateVehicleModel:
+      kvFunction: updateWithKV
+      params: [model]
+      where: driverId
+    updateAirConditioned:
+      kvFunction: updateWithKV
+      params: [airConditioned, downgradeReason]
+      where: driverId
+    updateOxygen:
+      kvFunction: updateWithKV
+      params: [oxygen]
+      where: driverId
+    updateVentilator:
+      kvFunction: updateWithKV
+      params: [ventilator]
+      where: driverId
+    deleteByDriverid:
+      kvFunction: deleteWithKV
+      where: driverId
+    updateRuleBasedUpgradeTiers:
+      kvFunction: updateOneWithKV
+      params: [ruleBasedUpgradeTiers]
+      where: driverId
+    updateVehicleRatingAndRemark:
+      kvFunction: updateOneWithKV
+      params: [vehicleRating, vehicleRatingRemark]
+      where: driverId
+    updateVehicleImageId:
+      kvFunction: updateOneWithKV
+      params: [vehicleImageId]
+      where: driverId
+    updateExemptParkingFeeByRegistrationNo:
+      kvFunction: updateWithKV
+      params: [exemptParkingFee]
+      where: registrationNo
