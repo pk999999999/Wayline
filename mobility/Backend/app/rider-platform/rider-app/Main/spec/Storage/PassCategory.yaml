@@ -1,0 +1,21 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+
+PassCategory:
+  tableName: pass_category
+
+  fields:
+    id: Id PassCategory
+    name: Text
+    description: Text
+    order: Maybe Int
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    enable: Maybe Bool
+
+  constraints:
+    id: PrimaryKey
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
