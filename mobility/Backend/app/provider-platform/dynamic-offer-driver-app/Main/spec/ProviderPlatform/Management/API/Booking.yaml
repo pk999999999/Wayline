@@ -1,0 +1,32 @@
+imports:
+  StuckBookingsCancelReq: Dashboard.Common.Booking
+  StuckBookingsCancelRes: Dashboard.Common.Booking
+  MultipleBookingSyncReq: Dashboard.Common.Booking
+  MultipleBookingSyncResp: Dashboard.Common.Booking
+
+module: Booking
+
+apis:
+  - POST: # StuckBookingsCancelAPI
+      endpoint: /cancel/allStuck
+      auth: ApiAuthV2
+      request:
+        type: StuckBookingsCancelReq
+      response:
+        type: StuckBookingsCancelRes
+  - POST: # MultipleBookingSyncAPI
+      endpoint: /sync
+      s2sAccessible: true
+      name: PostBookingSyncMultiple
+      auth: ApiAuthV2
+      request:
+        type: MultipleBookingSyncReq
+      response:
+        type: MultipleBookingSyncResp
+      validation: Dashboard.Common.Booking.validateMultipleBookingSyncReq
+
+# types are common for rider and provider dashboard
+types: {}
+
+extraOperations:
+  - EXTRA_API_COMMON_TYPES_FILE

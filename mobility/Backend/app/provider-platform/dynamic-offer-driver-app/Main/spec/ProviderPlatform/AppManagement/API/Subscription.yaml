@@ -1,0 +1,235 @@
+imports:
+  Driver: API.Types.ProviderPlatform.Fleet.Driver
+  PlanListAPIRes: Domain.Action.UI.Plan
+  Plan: Domain.Types.Plan
+  PlanSubscribeRes: Domain.Action.UI.Plan
+  CurrentPlanRes: Domain.Action.UI.Plan
+  SubscriptionPurchaseListRes: Domain.Action.UI.Plan
+  SubscriptionPurchaseStatus: Domain.Types.SubscriptionPurchase
+  ServiceNames: Domain.Types.Plan
+  Invoice: Domain.Types.Invoice
+  PaymentStatusResp: Domain.Action.UI.Payment
+  HistoryEntityV2: Domain.Action.UI.Driver
+  CancellationChargeHistoryRes: Domain.Action.UI.Plan
+  DriverFee: Domain.Types.DriverFee
+  InvoicePaymentMode: Domain.Types.Invoice
+  HistoryEntryDetailsEntityV2: Domain.Action.UI.Driver
+  WaiveOffMode : Domain.Types.DriverPlan
+  WaiveOffEntity : Domain.Types.DriverPlan
+
+
+importPackageOverrides:
+  Domain.Action.UI.Plan: "dynamic-offer-driver-app"
+  Domain.Action.UI.Payment: "dynamic-offer-driver-app"
+  Domain.Types.SubscriptionPurchase: "dynamic-offer-driver-app"
+  Domain.Types.Invoice: "dynamic-offer-driver-app"
+
+module: Subscription
+apiPrefix: plan
+# requestorId/actorInfo applied for each api by default
+# for overwrite helperApiExtra/helperApi can be specified for each api separately
+default:
+  helperApiExtra:
+    query:
+      - requestorId: Text
+    actorInfo: requestorId
+
+apis:
+  - GET: # ListPlan
+      endpoint: /{driverId}/list
+      appServerHandler: custom
+      name: GetSubscriptionListPlan
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+      response:
+        type: PlanListAPIRes
+  - PUT: # SelectPlan
+      endpoint: /{driverId}/{planId}/select
+      appServerHandler: custom
+      name: PutSubscriptionSelectPlan
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        planId: Id Plan
+      response:
+        type: APISuccess
+  - PUT: # SuspendPlan
+      endpoint: /{driverId}/suspend
+      appServerHandler: custom
+      name: PutSubscriptionSuspendPlan
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+      response:
+        type: APISuccess
+  - POST: # SubscribePlan
+      endpoint: /{driverId}/{planId}/subscribe
+      appServerHandler: custom
+      name: PostSubscriptionSubscribePlan
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        planId: Id Plan
+      response:
+        type: PlanSubscribeRes
+  - GET: # CurrentPlan
+      endpoint: /{driverId}
+      appServerHandler: custom
+      name: GetSubscriptionCurrentPlan
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+      response:
+        type: CurrentPlanRes
+  - GET: # ListPlanV2
+      endpoint: /{driverId}/{serviceName}/v2/list
+      appServerHandler: custom
+      name: GetSubscriptionListPlanV2
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        serviceName: ServiceNames
+      response:
+        type: PlanListAPIRes
+  - PUT: # SelectPlanV2
+      endpoint: /{driverId}/{planId}/{serviceName}/v2/select
+      appServerHandler: custom
+      name: PutSubscriptionSelectPlanV2
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        planId: Id Plan
+        serviceName: ServiceNames
+      response:
+        type: APISuccess
+  - PUT: # SuspendPlanV2
+      endpoint: /{driverId}/{serviceName}/v2/suspend
+      appServerHandler: custom
+      name: PutSubscriptionSuspendPlanV2
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        serviceName: ServiceNames
+      response:
+        type: APISuccess
+  - POST: # SubscribePlanV2
+      endpoint: /{driverId}/{planId}/{serviceName}/v2/subscribe
+      appServerHandler: custom
+      name: PostSubscriptionSubscribePlanV2
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        planId: Id Plan
+        serviceName: ServiceNames
+      request:
+        type: PlanSubscribeReq
+      response:
+        type: PlanSubscribeRes
+  - GET: # CurrentPlanV2
+      endpoint: /{driverId}/{serviceName}
+      s2sAccessible: true
+      appServerHandler: custom
+      name: GetSubscriptionCurrentPlanV2
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        serviceName: ServiceNames
+      response:
+        type: CurrentPlanRes
+  - GET: # OrderStatus = (PaymentStatus)
+      endpoint: /{driverId}/{orderId}/status
+      appServerHandler: custom
+      name: GetSubscriptionOrderStatus
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        orderId: Id Invoice
+      response:
+        type: PaymentStatusResp
+  - GET: # DriverPaymentHistoryAPIV2
+      endpoint: /{driverId}/payments/history/v2/{serviceName}
+      appServerHandler: custom
+      name: GetSubscriptionDriverPaymentHistoryAPIV2
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        serviceName: ServiceNames
+      query:
+        - paymentMode: InvoicePaymentMode
+        - limit: Int
+        - offset: Int
+      response:
+        type: HistoryEntityV2
+  - GET: # DriverPaymentHistoryEntityDetailsAPIV2
+      endpoint: /{driverId}/payments/history/v2/{serviceName}/{invoiceId}/entity
+      appServerHandler: custom
+      name: GetSubscriptionDriverPaymentHistoryEntityDetailsV2
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        serviceName: ServiceNames
+        invoiceId: Id Invoice
+      response:
+        type: HistoryEntryDetailsEntityV2
+  - GET: # CancellationChargeHistory
+      endpoint: /{driverId}/cancellationChargeHistory/{serviceName}
+      appServerHandler: custom
+      name: GetSubscriptionCancellationChargeHistory
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        serviceName: ServiceNames
+      query:
+        - limit: Int
+        - offset: Int
+      response:
+        type: CancellationChargeHistoryRes
+      migrate:
+        capability: city-operations.subscription.read
+  - POST: # CollectManualPayments
+      endpoint: /{driverId}/{serviceName}/collect
+      appServerHandler: custom
+      name: PostSubscriptionCollectManualPayments
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+        serviceName: ServiceNames
+      request:
+        type: CollectManualPaymentsReq
+      response:
+        type: APISuccess
+  - POST:
+      endpoint: /waiveOff/fee
+      name: PostSubscriptionFeeWaiveOff
+      auth: ApiAuthV2
+      request:
+        type: WaiveOffReq
+      response:
+        type: APISuccess
+  - GET: # ListSubscriptionPurchases
+      endpoint: /{driverId}/subscriptionPurchases
+      appServerHandler: custom
+      name: GetSubscriptionPurchaseList
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+      query:
+        - limit: Int
+        - offset: Int
+        - status: SubscriptionPurchaseStatus
+      response:
+        type: SubscriptionPurchaseListRes
+
+types:
+  PlanSubscribeReq:
+     - recordType: NewType
+     - vehicleNumber: Maybe Text
+     - derive: "'HideSecrets"
+  CollectManualPaymentsReq:
+     - paymentIds: Maybe [Id DriverFee]
+     - derive: "'HideSecrets"
+  WaiveOffReq :
+      - recordType : NewType
+      - waiveOffEntities : [WaiveOffEntity]
+      - derive: "'HideSecrets"

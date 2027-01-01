@@ -1,0 +1,39 @@
+imports:
+
+module: DriverReferral
+
+apis:
+  - POST: # ReferralProgramPasswordUpdateAPI
+      endpoint: /referralOpsPassword
+      auth: ApiAuthV2
+      request:
+        type: ReferralLinkPasswordUpdateAPIReq
+      response:
+        type: APISuccess
+  - POST: # ReferralProgramLinkCodeAPI
+      endpoint: /linkReferral
+      auth: ApiAuthV2
+      multipart:
+        type: ReferralLinkReq
+      response:
+        type: LinkReport
+
+types:
+  LinkReport:
+    - successFullyLinked: Int
+    - failures: [FailureReasons]
+  FailureReasons:
+    - driverId: Text
+    - failureReason: Text
+    - derive: "Show"
+  ReferralLinkReq:
+    - recordType: NewType
+    - file: FilePath
+    - derive: "'HideSecrets"
+  ReferralLinkPasswordUpdateAPIReq:
+    - recordType: NewType
+    - referralLinkPassword: Text
+    - derive: "'HideSecrets" # Should we hide password?
+
+extraOperations:
+  - EXTRA_API_TYPES_FILE
