@@ -1,0 +1,451 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Location: Domain.Types.Location
+  Centesimal: Kernel.Types.Common
+  Money: Kernel.Types.Common
+  Currency: Kernel.Types.Common
+  Price: Kernel.Types.Common
+  PriceAPIEntity: Kernel.Types.Common
+  EncryptedHashedField: Kernel.External.Encryption
+  BaseUrl: Kernel.Types.Common
+  VehicleVariant: Domain.Types.VehicleVariant
+  Booking: Domain.Types.Booking
+  RideStatus: Domain.Types.RideStatus
+  Client: Domain.Types.Client
+  ServiceTierType: Domain.Types.ServiceTierType
+  Device: Kernel.Types.Version
+  DeviceType: Kernel.Types.Version
+  Version: Kernel.Types.Version
+  CloudType: Kernel.Types.Version
+  LatLong: Kernel.External.Maps
+  Confidence: Kernel.Types.Confidence
+  PaymentIntentId: Kernel.External.Payment.Interface.Types
+  AccountId: Kernel.External.Payment.Interface.Types
+  Months: Kernel.Types.Time
+  DbHash: Kernel.External.Encryption
+  BillingCategory: SharedLogic.Type
+  RefundRequestStatus: Domain.Types.RefundRequest
+  Sos: Safety.Domain.Types.Sos
+  TaxBreakup: BecknV2.OnDemand.FareBreakup.Tax
+  Value: Data.Aeson
+
+Ride:
+  tableName: ride
+  derives: "Generic"
+  types:
+    BPPRide: {}
+
+    UnexpectedConditionStage:
+      enum: "DriverDeviated,UnusualStop,UnsafeArea"
+
+    SosJourneyStatus:
+      enum: "Safe,UnexpectedCondition UnexpectedConditionStage,IVRCallInitiated,CSAlerted,PoliceMonitoring"
+
+    EstimatedEndTimeRange:
+      start: UTCTime
+      end: UTCTime
+
+    PaymentStatus:
+      enum: "Completed,NotInitiated,Initiated,Cancelled,Failed"
+
+    CancellationFeeStatus:
+      enum: "PENDING,CLEARED,WAIVED"
+
+    DriverArrivalStatus:
+      enum: "DRIVER_ON_THE_WAY,DRIVER_REACHING,DRIVER_REACHED"
+
+  domainInstance:
+    - Custom Kernel.Utils.TH.mkFromHttpInstanceForEnum <PaymentStatus>
+    - Custom Kernel.Utils.TH.mkFromHttpInstanceForEnum <DriverArrivalStatus>
+
+  fields:
+    id: Id Ride
+    bppRideId: Id BPPRide
+    bookingId: Id Booking
+    shortId: ShortId Ride
+    hasStops : Maybe Bool
+    merchantId: Maybe (Id Merchant)
+    clientId: Maybe (Id Client)
+    fromLocation: Location
+    stops: "[Location]"
+    toLocation: Maybe Location
+    merchantOperatingCityId: Maybe (Id MerchantOperatingCity)
+    status: RideStatus|NoRelation
+    driverName: Text
+    driverRating: Maybe Centesimal
+    driverMobileNumber: Maybe Text
+    driverPhoneNumber: Maybe (EncryptedHashedField e Text)
+    driverAlternateNumber: Maybe (EncryptedHashedField e Text)
+    driverMobileCountryCode: Maybe Text
+    driverRegisteredAt: Maybe UTCTime
+    driverImage: Maybe Text
+    vehicleNumber: Text
+    vehicleModel: Text
+    vehicleColor: Maybe Text
+    pickupSpeedInMPS : Maybe Double
+    cancellationChargesOnCancel : Maybe HighPrecMoney
+    cancellationPaymentCharge: Maybe HighPrecMoney
+    cancellationPaymentChargeTaxBreakup: Maybe TaxBreakup
+    vehicleVariant: VehicleVariant|NoRelation
+    vehicleServiceTierType: Maybe ServiceTierType
+    otp: Text
+    endOtp: Maybe Text
+    returnOtp: Maybe Text
+    trackingUrl: Maybe BaseUrl
+    fare: Maybe Price
+    totalFare: Maybe Price
+    chargeableDistance: Maybe Distance
+    traveledDistance: Maybe Distance
+    distanceUnit: DistanceUnit
+    driverArrivalTime: Maybe UTCTime
+    driverArrivalStatus: Maybe DriverArrivalStatus
+    rideStartTime: Maybe UTCTime
+    rideEndTime: Maybe UTCTime
+    rideRating: Maybe Int
+    feedbackSkipped: Bool
+    allowedEditLocationAttempts: Maybe Int
+    allowedEditPickupLocationAttempts: Maybe Int
+    driversPreviousRideDropLoc : Maybe LatLong
+    startOdometerReading: Maybe Centesimal
+    endOdometerReading: Maybe Centesimal
+    billingCategory: BillingCategory
+    vehicleAge: Maybe Months
+    isFreeRide: Maybe Bool
+    isPetRide: Bool
+    createdAt: UTCTime
+    updatedAt: UTCTime
+    clientDevice: Maybe Device
+    clientBundleVersion: Maybe Version
+    clientSdkVersion: Maybe Version
+    clientConfigVersion: Maybe Version
+    cloudType: Maybe CloudType
+    backendConfigVersion: Maybe Version
+    backendAppVersion: Maybe Text
+    safetyCheckStatus: Maybe Bool
+    showDriversPreviousRideDropLoc: Bool
+    paymentStatus: PaymentStatus
+    refundRequestStatus: Maybe RefundRequestStatus
+    driverAccountId: Maybe AccountId
+    onlinePayment: Bool
+    tollConfidence: Maybe Confidence
+    cancellationFeeIfCancelled: Maybe HighPrecMoney
+    cancellationFeeImmediateCapture: Maybe Bool
+    cancellationFeeStatus: Maybe CancellationFeeStatus
+    isAlreadyFav: Maybe Bool
+    favCount: Maybe Int
+    safetyJourneyStatus: Maybe SosJourneyStatus
+    destinationReachedAt: Maybe UTCTime
+    returnStartedAt: Maybe UTCTime
+    estimatedEndTimeRange: Maybe EstimatedEndTimeRange
+    tipAmount: Maybe Price
+    wasRideSafe: Maybe Bool
+    pickupRouteCallCount: Maybe Int
+    talkedWithDriver: Maybe Bool
+    isSafetyPlus : Bool
+    offersFraudCheckFailureReason: Maybe Text
+    isInsured : Bool
+    insuredAmount: Maybe Text
+    pickupEtaLogicVersion: Maybe Int
+    commission: Maybe HighPrecMoney
+    paymentCharge: Maybe HighPrecMoney
+    paymentChargeBearer: Maybe Text
+    sosId: Maybe (Id Sos)
+    isTierUpgrade: Maybe Bool
+    assignedServiceTierName: Maybe Text
+    acUpgradeOffer: Maybe HighPrecMoney # the fee the rider may pay to ask this driver for AC; set at assignment when the city allows it
+    acUpgradeCharge: Maybe HighPrecMoney # the AC fee on the fare, once the driver accepted
+    enableOtpLessRide: Maybe Bool
+    rideTags: Maybe [Text]
+    driverCallIdentity: Maybe Text
+    # Collect-payment snapshot from the BPP (on_update RIDE_FARE_UPDATED): the fare the rider would pay if the
+    # ride ended at collectedFareAt. Shown instead of the estimate while the ride is in progress.
+    # Informational only -- fare/totalFare are set at ride end as before.
+    collectedFare: Maybe Price
+    # Offer discount on collectedFare, from the same snapshot (the rider pays collectedFare minus this, plus tip).
+    collectedFareDiscount: Maybe Price
+    collectedFareAt: Maybe UTCTime
+    collectedFareTollPendingConfirmation: Maybe Bool
+
+  sqlType:
+    allowedEditLocationAttempts: int
+    cancellationPaymentChargeTaxBreakup: "json"
+    allowedEditPickupLocationAttempts: int
+    bookingId: character(36)
+    bppRideId: character(36)
+    chargeableDistance: numeric(30,2)
+    driverMobileNumber: character varying(255)
+    driverName: character varying(255)
+    driverRating: numeric(10,2)
+    endOdometerReading: double precision
+    vehicleAge: int
+    fare: numeric(30,2) # numeric
+    id: character(36)
+    merchantId: character(36)
+    merchantOperatingCityId: character(36)
+    otp: character(4)
+    rideRating: bigint
+    startOdometerReading: double precision
+    status: character varying(255)
+    totalFare: numeric(30,2) # numeric
+    currency: character varying(255)
+    trackingUrl: character varying(255)
+    traveledDistance: numeric(30,2)
+    vehicleColor: character varying(255)
+    vehicleModel: character varying(255)
+    vehicleNumber: character varying(255)
+    vehicleVariant: character varying(60)
+    driverNumberHash: bytea
+    driverAlternateNumberHash: bytea
+    tipAmount: numeric(30,2) # numeric
+    collectedFare: numeric(30,2) # numeric
+    collectedFareDiscount: numeric(30,2) # numeric
+    acUpgradeOffer: numeric(30,2) # numeric
+    acUpgradeCharge: numeric(30,2) # numeric
+    rideTags: "text[]"
+    cancellationChargesOnCancel: double precision # numeric
+    cancellationFeeIfCancelled: double precision # numeric
+    cancellationPaymentCharge: double precision # numeric
+    commission: double precision # numeric
+    paymentCharge: double precision # numeric
+
+  default:
+    driverMobileNumber: "NULL"
+
+# FIXME separate distanceUnit/currency for each column
+  beamFields:
+    toLocation: {}
+    fromLocation: {}
+    stops: {}
+    clientDevice:
+      clientOsType: Maybe DeviceType
+      clientOsVersion: Maybe Text
+      clientModelName: Maybe Text
+      clientManufacturer: Maybe Text
+    fare:
+      currency: Maybe Currency
+      fare: Maybe HighPrecMoney
+    totalFare:
+      totalFare: Maybe HighPrecMoney
+    chargeableDistance:
+      chargeableDistanceValue: Maybe HighPrecDistance
+      chargeableDistance: Maybe HighPrecMeters
+    distanceUnit:
+      distanceUnit: Maybe DistanceUnit
+    traveledDistance:
+      traveledDistanceValue: Maybe HighPrecDistance
+      traveledDistance: Maybe HighPrecMeters
+    driversPreviousRideDropLoc:
+      driversPreviousRideDropLat: Maybe Double
+      driversPreviousRideDropLon: Maybe Double
+    driverPhoneNumber:
+      driverNumberEncrypted: Maybe Text
+      driverNumberHash: Maybe DbHash
+    driverAlternateNumber:
+      driverAlternateNumberEncrypted: Maybe Text
+      driverAlternateNumberHash: Maybe DbHash
+    estimatedEndTimeRange:
+      estimatedEndTimeRangeStart: Maybe UTCTime
+      estimatedEndTimeRangeEnd: Maybe UTCTime
+    tipAmount:
+      tipAmount: Maybe HighPrecMoney
+    collectedFare:
+      collectedFare: Maybe HighPrecMoney
+    collectedFareDiscount:
+      collectedFareDiscount: Maybe HighPrecMoney
+
+  fromTType:
+    cancellationPaymentChargeTaxBreakup: Kernel.Utils.JSON.valueToMaybe =<< cancellationPaymentChargeTaxBreakup|E
+    toLocation: Storage.Queries.Extra.Transformers.Ride.getToLocation id bookingId merchantId merchantOperatingCityId|IM
+    fromLocation: Storage.Queries.Extra.Transformers.Ride.getFromLocation id bookingId merchantId merchantOperatingCityId|IM
+    stops: Storage.Queries.Extra.Transformers.Ride.getStops id hasStops|EM
+    fare: fmap (Kernel.Types.Common.mkPrice currency) fare|E
+    totalFare: fmap (Kernel.Types.Common.mkPrice currency) totalFare|E
+    trackingUrl: Kernel.Prelude.mapM Kernel.Prelude.parseBaseUrl|IM
+    chargeableDistance: Kernel.Types.Common.mkDistanceWithDefault distanceUnit chargeableDistanceValue <$> chargeableDistance|E
+    traveledDistance: Kernel.Types.Common.mkDistanceWithDefault distanceUnit traveledDistanceValue <$> traveledDistance|E
+    clientBundleVersion: mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientBundleVersion)|EM
+    clientSdkVersion: mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientSdkVersion)|EM
+    clientConfigVersion: mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientConfigVersion)|EM
+    clientDevice: Kernel.Utils.Version.mkClientDevice clientOsType clientOsVersion clientModelName clientManufacturer|E
+    backendConfigVersion: mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> backendConfigVersion)|EM
+    driversPreviousRideDropLoc: Storage.Queries.Extra.Transformers.Ride.mkLatLong|I
+    showDriversPreviousRideDropLoc: Kernel.Prelude.fromMaybe False showDriversPreviousRideDropLoc|E
+    distanceUnit: Kernel.Prelude.fromMaybe Kernel.Types.Common.Meter|I
+    paymentStatus: Kernel.Prelude.fromMaybe Domain.Types.Ride.Completed paymentStatus|E
+    onlinePayment: Kernel.Prelude.fromMaybe False onlinePayment|E
+    feedbackSkipped: Kernel.Prelude.fromMaybe False feedbackSkipped|E
+    driverPhoneNumber: EncryptedHashed <$> (Encrypted <$> driverNumberEncrypted) <*> driverNumberHash|E
+    driverAlternateNumber: EncryptedHashed <$> (Encrypted <$> driverAlternateNumberEncrypted) <*> driverAlternateNumberHash|E
+    estimatedEndTimeRange: Storage.Queries.Extra.Transformers.Ride.mkEstimatedEndTimeRange <$> estimatedEndTimeRangeStart <*> estimatedEndTimeRangeEnd|E
+    tipAmount: fmap (Kernel.Types.Common.mkPrice currency) tipAmount|E
+    collectedFare: fmap (Kernel.Types.Common.mkPrice currency) collectedFare|E
+    collectedFareDiscount: fmap (Kernel.Types.Common.mkPrice currency) collectedFareDiscount|E
+    isInsured: Kernel.Prelude.fromMaybe False isInsured|E
+    isSafetyPlus: Kernel.Prelude.fromMaybe False isSafetyPlus| E
+    isPetRide: Kernel.Prelude.fromMaybe False isPetRide|E
+    billingCategory: Kernel.Prelude.fromMaybe SharedLogic.Type.PERSONAL billingCategory|E
+
+  # distanceUnit should be the same for all fields
+  toTType:
+    cancellationPaymentChargeTaxBreakup: Kernel.Prelude.toJSON <$> cancellationPaymentChargeTaxBreakup|E
+    fare: Kernel.Prelude.fmap Kernel.Types.Price.getPriceAmount|I
+    totalFare: Kernel.Prelude.fmap Kernel.Types.Price.getPriceAmount|I
+    currency: Kernel.Prelude.fmap Kernel.Types.Price.getPriceCurrency|I
+    trackingUrl: Kernel.Prelude.fmap Kernel.Prelude.showBaseUrl|I
+    chargeableDistance: Kernel.Prelude.fmap Kernel.Types.Common.distanceToHighPrecMeters|I
+    chargeableDistanceValue: Kernel.Prelude.fmap (Kernel.Types.Common.distanceToHighPrecDistance distanceUnit)|I
+    distanceUnit: Kernel.Prelude.Just|I
+    traveledDistance: Kernel.Prelude.fmap Kernel.Types.Common.distanceToHighPrecMeters|I
+    traveledDistanceValue: Kernel.Prelude.fmap (Kernel.Types.Common.distanceToHighPrecDistance distanceUnit)|I
+    clientBundleVersion: fmap Kernel.Utils.Version.versionToText clientBundleVersion|E
+    clientSdkVersion: fmap Kernel.Utils.Version.versionToText clientSdkVersion|E
+    clientConfigVersion: fmap Kernel.Utils.Version.versionToText clientConfigVersion|E
+    clientOsType: clientDevice <&> Kernel.Types.Version.deviceType|E
+    clientOsVersion: clientDevice <&> Kernel.Types.Version.deviceVersion|E
+    clientModelName: (clientDevice <&> Kernel.Types.Version.deviceModel)|E
+    clientManufacturer: (clientDevice >>= Kernel.Types.Version.deviceManufacturer)|E
+    backendConfigVersion: fmap Kernel.Utils.Version.versionToText backendConfigVersion|E
+    driversPreviousRideDropLat: Kernel.Prelude.fmap Kernel.External.Maps.Types.lat|I
+    driversPreviousRideDropLon: Kernel.Prelude.fmap Kernel.External.Maps.Types.lon|I
+    showDriversPreviousRideDropLoc: Kernel.Prelude.Just showDriversPreviousRideDropLoc|E
+    paymentStatus: Kernel.Prelude.Just paymentStatus|E
+    onlinePayment: Kernel.Prelude.Just onlinePayment|E
+    feedbackSkipped: Kernel.Prelude.Just feedbackSkipped|E
+    driverNumberEncrypted: (driverPhoneNumber <&> (unEncrypted . Kernel.External.Encryption.encrypted))|E
+    driverNumberHash: (driverPhoneNumber <&> Kernel.External.Encryption.hash)|E
+    driverAlternateNumberEncrypted: (driverAlternateNumber <&> (unEncrypted . Kernel.External.Encryption.encrypted))|E
+    driverAlternateNumberHash: (driverAlternateNumber <&> Kernel.External.Encryption.hash)|E
+    estimatedEndTimeRangeStart: Kernel.Prelude.fmap Domain.Types.Ride.start|I
+    estimatedEndTimeRangeEnd: Kernel.Prelude.fmap Domain.Types.Ride.end|I
+    tipAmount: Kernel.Prelude.fmap Kernel.Types.Price.getPriceAmount|I
+    collectedFare: Kernel.Prelude.fmap Kernel.Types.Price.getPriceAmount|I
+    collectedFareDiscount: Kernel.Prelude.fmap Kernel.Types.Price.getPriceAmount|I
+    isSafetyPlus:  Kernel.Prelude.Just isSafetyPlus|E
+    isInsured: Kernel.Prelude.Just isInsured|E
+    isPetRide: Kernel.Prelude.Just isPetRide|E
+    billingCategory: Kernel.Prelude.Just billingCategory|E
+  beamType:
+    fare: Maybe HighPrecMoney
+    cancellationPaymentChargeTaxBreakup: Maybe Value
+    totalFare: Maybe HighPrecMoney
+    trackingUrl: Maybe Text
+    clientBundleVersion: Maybe Text
+    clientSdkVersion: Maybe Text
+    clientConfigVersion: Maybe Text
+    cloudType: Maybe CloudType
+    backendConfigVersion: Maybe Text
+    showDriversPreviousRideDropLoc : Maybe Bool
+    paymentStatus: Maybe PaymentStatus
+    onlinePayment: Maybe Bool
+    clientModelName: Maybe Text
+    clientManufacturer: Maybe Text
+    tipAmount: Maybe HighPrecMoney
+    collectedFare: Maybe HighPrecMoney
+    collectedFareDiscount: Maybe HighPrecMoney
+    feedbackSkipped: Maybe Bool
+    isSafetyPlus: Maybe Bool
+    isInsured: Maybe Bool
+    isPetRide: Maybe Bool
+    billingCategory: Maybe BillingCategory
+
+  constraints:
+    id: PrimaryKey
+    bppRideId: "!SecondaryKey" # forcing: findByBPPRideId lives in Storage.Queries.RideExtra
+    bookingId: SecondaryKey
+    shortId: SecondaryKey
+    driverNumberHash: "!SecondaryKey"
+
+  queries:
+    updateReturnOtp:
+      kvFunction: updateOneWithKV
+      params: [returnOtp]
+      where: id
+    findById:
+      kvFunction: findOneWithKV
+      where: id
+    # Collect-payment snapshot; conditional on status so it never lands on a completed ride.
+    updateCollectedFare:
+      kvFunction: updateOneWithKV
+      params: [collectedFare, collectedFareDiscount, collectedFareAt, collectedFareTollPendingConfirmation]
+      where:
+        and: [id, status]
+    findByRBId:
+      kvFunction: findOneWithKV
+      where: bookingId
+    findRideByRideShortId:
+      kvFunction: findOneWithKV
+      where: shortId
+    markPaymentStatus:
+      kvFunction: updateOneWithKV
+      params: [paymentStatus]
+      where: id
+    updateCancellationFeeIfCancelledField:
+      kvFunction: updateOneWithKV
+      params: [cancellationFeeIfCancelled, cancellationFeeImmediateCapture]
+      where: id
+    updateDestinationReachedAt:
+      kvFunction: updateOneWithKV
+      params: [destinationReachedAt]
+      where: id
+    updateReturnStartedAt:
+      kvFunction: updateOneWithKV
+      params: [returnStartedAt]
+      where: id
+    updateTipByRideId:
+      kvFunction: updateOneWithKV
+      params: [tipAmount]
+      where: id
+    updateEstimatedEndTimeRange:
+      kvFunction: updateOneWithKV
+      params: [estimatedEndTimeRange]
+      where: id
+    updateFeedbackSkipped:
+      kvFunction: updateOneWithKV
+      params: [feedbackSkipped]
+      where: id
+    updatePickupSpeedInMPS:
+      kvFunction: updateOneWithKV
+      params: [pickupSpeedInMPS]
+      where: id
+    updatePickupRouteCallCount:
+      kvFunction: updateOneWithKV
+      params: [pickupRouteCallCount]
+      where: id
+    updateTalkedWithDriver:
+      kvFunction: updateOneWithKV
+      params: [talkedWithDriver]
+      where: id
+    updateCancellationChargesOnCancel:
+      kvFunction: updateOneWithKV
+      params: [cancellationChargesOnCancel, cancellationPaymentCharge, cancellationPaymentChargeTaxBreakup]
+      where: id
+    updateCancellationFeeStatus:
+      kvFunction: updateOneWithKV
+      params: [cancellationFeeStatus]
+      where: id
+    updatePickupEtaLogicVersion:
+      kvFunction: updateOneWithKV
+      params: [pickupEtaLogicVersion]
+      where: id
+    updateRefundRequestStatus:
+      kvFunction: updateOneWithKV
+      params: [refundRequestStatus]
+      where: id
+    updateSosId:
+      kvFunction: updateOneWithKV
+      params: [sosId]
+      where: id
+    updateAcUpgradeById:
+      kvFunction: updateOneWithKV
+      params: [acUpgradeOffer, acUpgradeCharge]
+      where: id
+
+  excludedDefaultQueries:
+    - create
+    - createMany
+    - updateByPrimaryKey
+    - findByPrimaryKey
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
