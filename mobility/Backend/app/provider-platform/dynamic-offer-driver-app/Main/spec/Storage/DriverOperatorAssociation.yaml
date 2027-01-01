@@ -1,0 +1,60 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+  VehicleCategory: Domain.Types.VehicleCategory
+
+DriverOperatorAssociation:
+  tableName: driver_operator_association
+
+  fields:
+    id: Id DriverOperatorAssociation
+    operatorId: Text
+    isActive: Bool
+    driverId: Id Person
+    associatedOn: Maybe UTCTime
+    associatedTill: Maybe UTCTime
+    onboardingVehicleCategory: Maybe VehicleCategory
+
+  constraints:
+    id: PrimaryKey
+    operatorId: "!SecondaryKey"
+    driverId: "!SecondaryKey"
+
+  sqlType:
+    id: text
+    operatorId: text
+    driverId: text
+
+  queries:
+    existsByDriverId:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - driverId
+          - isActive
+          - gt:
+              - associatedTill: (Just _now)|CIM
+    existsByDriverIdAndOperatorId:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - driverId
+          - operatorId
+          - isActive
+          - gt:
+              - associatedTill: (Just _now)|CIM
+    existsActiveByOperatorId:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - operatorId
+          - isActive: True|CB
+          - gt:
+              - associatedTill: (Just _now)|CIM
+    deleteById:
+      kvFunction: deleteWithKV
+      where: id
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
