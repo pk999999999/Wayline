@@ -1,0 +1,41 @@
+{-# LANGUAGE StandaloneKindSignatures #-}
+{-# OPTIONS_GHC -Wno-unused-imports #-}
+
+module API.Types.ProviderPlatform.Management.Endpoints.SosMedia where
+
+import qualified Dashboard.Common
+import qualified Data.Aeson
+import Data.OpenApi (ToSchema)
+import qualified Data.Singletons.TH
+import qualified Data.Text
+import EulerHS.Prelude hiding (id, state)
+import qualified Kernel.Prelude
+import Kernel.Types.Common
+import qualified Kernel.Types.Id
+import Servant
+
+data GetSosMediaResponse = GetSosMediaResponse
+  { content :: Data.Text.Text,
+    createdAt :: Kernel.Prelude.UTCTime,
+    updatedAt :: Kernel.Prelude.UTCTime,
+    rideId :: Kernel.Types.Id.Id Dashboard.Common.Ride,
+    ticketId :: Kernel.Prelude.Maybe Data.Text.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+type GetSosMediaSosMedia = "sos" :> "media" :> Capture "personId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> Get '[JSON] [GetSosMediaResponse]
+
+data SosMediaUserActionType
+  = GET_SOS_MEDIA_SOS_MEDIA
+  deriving stock (Show, Read, Generic, Eq, Ord)
+  deriving anyclass (ToSchema)
+
+instance ToJSON SosMediaUserActionType where
+  toJSON GET_SOS_MEDIA_SOS_MEDIA = Data.Aeson.String "GET_SOS_MEDIA_SOS_MEDIA"
+
+instance FromJSON SosMediaUserActionType where
+  parseJSON (Data.Aeson.String "GET_SOS_MEDIA_SOS_MEDIA") = pure GET_SOS_MEDIA_SOS_MEDIA
+  parseJSON _ = fail "GET_SOS_MEDIA_SOS_MEDIA expected"
+
+$(Data.Singletons.TH.genSingletons [''SosMediaUserActionType])
