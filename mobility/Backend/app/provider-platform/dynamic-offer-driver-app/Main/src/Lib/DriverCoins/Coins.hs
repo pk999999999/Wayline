@@ -1,0 +1,1070 @@
+{-
+ Copyright 2022-23, Juspay India Pvt Ltd
+
+ This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License
+
+ as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. This program
+
+ is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+
+ or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details. You should have received a copy of
+
+ the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+-}
+
+module Lib.DriverCoins.Coins
+  ( driverCoinsEvent,
+    mkCoinAccumulationByDriverIdKey,
+    getCoinAccumulationByDriverIdKey,
+    setCoinAccumulationByDriverIdKey,
+    getCoinsByDriverId,
+    getExpirationSeconds,
+    incrementValidRideCount,
+    incrementOTPValidRideCount,
+    incrementSpotRideCount,
+    incrementScopedValidRideCount,
+    incrementScopedValidRideCounts,
+    getScopedValidRideCount,
+    updateDriverCoins,
+    resetTodayCoinsAndAdjustLifetime,
+    sendCoinsNotification,
+    sendCoinsNotificationV2,
+    safeIncrBy,
+    getValidRideCountByDriverIdKey,
+    getValidRideCountByDriverIdWindowKey,
+    getOTPValidRideCountByDriverIdKey,
+    incrementMetroRideCount,
+    incrementValidRideCountForTimeBoundCohort,
+    EventFlow,
+    updateEventAndGetCoinsvalue,
+    awardJourneyMilestoneCoins,
+  )
+where
+
+import Data.List (nub)
+import qualified Data.Text as T
+import Data.Time (UTCTime (UTCTime, utctDay), addDays)
+import qualified Domain.Types.Coins.CoinHistory as DTCC
+import qualified Domain.Types.Coins.CoinsConfig as DTCoinsConfig
+import qualified Domain.Types.Common as DTC
+import qualified Domain.Types.DriverStats as DDS
+import qualified Domain.Types.FleetConfig as DFC
+import qualified Domain.Types.FleetDriverAssociation as Fields
+import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.MonetaryRewardConfig as DWC
+import qualified Domain.Types.Person as DP
+import qualified Domain.Types.Ride as DR
+import Domain.Types.TranslationKey (storedText)
+import qualified Domain.Types.TranslationKeys as TK
+import Domain.Types.TransporterConfig
+import Domain.Types.VehicleCategory as DTV
+import qualified Domain.Types.VehicleVariant as DTVeh
+import qualified Kernel.Beam.Functions as B
+import qualified Kernel.External.Notification.FCM.Types as FCM
+import qualified Kernel.External.Types as L
+import Kernel.Prelude
+import Kernel.Storage.Clickhouse.Config
+import qualified Kernel.Storage.Hedis as Hedis
+import Kernel.Types.Error
+import Kernel.Types.Id
+import qualified Kernel.Types.TimeBound as TB
+import Kernel.Utils.App (lookupCloudType)
+import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import Lib.DriverCoins.IncentiveMetrics as IncentiveMetrics
+import Lib.DriverCoins.Types
+import qualified Lib.DriverCoins.Types as DCT
+import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Types.SpecialLocation as SL
+import qualified Lib.Yudhishthira.Types as LYT
+import SharedLogic.Finance.PostActions (PostActionsEnv)
+import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner)
+import qualified SharedLogic.Finance.Wallet as SLFW
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity)
+import qualified Storage.CachedQueries.MonetaryRewardConfig as CWCQ
+import qualified Storage.CachedQueries.Translations as CQTranslations
+import Storage.ConfigPilot.Config.CoinsConfig (CoinsConfigDimensions (..))
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.Coins.CoinHistory as CHistory
+import qualified Storage.Queries.Coins.CoinsConfig as SQCC
+import qualified Storage.Queries.DriverStats as QDriverStats
+import qualified Storage.Queries.FleetConfig as QFC
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDAE
+import qualified Storage.Queries.Person as Person
+import qualified Tools.Notifications as Notify
+import Tools.Utils
+
+type EventFlow m r = (MonadFlow m, EsqDBFlow m r, CacheFlow m r, MonadReader r m, ClickhouseFlow m r, Hedis.HedisFlow m r, Hedis.HedisLTSFlowEnv r)
+
+getCoinsByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Seconds -> m Int
+getCoinsByDriverId driverId timeDiffFromUtc = Hedis.withWaitAndLockRedis driverId.getId 60 50000 $ do
+  now <- getCurrentTime
+  let istTime = addUTCTime (secondsToNominalDiffTime timeDiffFromUtc) now
+  let currentDate = show $ utctDay istTime
+  expirationPeriod <- getExpirationSeconds timeDiffFromUtc
+  coinKeyExists <- getCoinAccumulationByDriverIdKey driverId currentDate
+  case coinKeyExists of
+    Just coinBalance -> pure coinBalance
+    Nothing -> do
+      totalCoins <- CHistory.getTotalCoins driverId (secondsToNominalDiffTime timeDiffFromUtc)
+      let coinBalance = sum $ map (\coinHistory -> coinHistory.coins - coinHistory.coinsUsed) totalCoins
+      Hedis.whenWithLockRedis (mkCoinAccumulationByDriverIdKey driverId currentDate) 60 $ do
+        setCoinAccumulationByDriverIdKey driverId currentDate coinBalance expirationPeriod
+      pure coinBalance
+
+updateCoinsByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Seconds -> m ()
+updateCoinsByDriverId driverId coinUpdateValue timeDiffFromUtc = do
+  now <- getCurrentTime
+  let istTime = addUTCTime (secondsToNominalDiffTime timeDiffFromUtc) now
+  let currentDate = show $ utctDay istTime
+  expirationPeriod <- getExpirationSeconds timeDiffFromUtc
+  safeIncrBy (mkCoinAccumulationByDriverIdKey driverId currentDate) (fromIntegral coinUpdateValue) driverId timeDiffFromUtc
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkCoinAccumulationByDriverIdKey driverId currentDate) expirationPeriod
+
+updateDriverCoins :: EventFlow m r => Id DP.Person -> Int -> Seconds -> m ()
+updateDriverCoins driverId finalCoinsValue timeDiffFromUtc = do
+  driver <- B.runInReplica $ Person.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+  cloudType <- liftIO $ lookupCloudType
+  let runQuery = if Just cloudType /= driver.cloudType then Hedis.runInMultiCloudRedisWrite else \x -> x
+  void $ Person.updateTotalEarnedCoins (finalCoinsValue + driver.totalEarnedCoins) driverId
+  void $ runQuery $ updateCoinsByDriverId driverId finalCoinsValue timeDiffFromUtc
+
+resetTodayCoinsAndAdjustLifetime :: EventFlow m r => Id DP.Person -> Seconds -> m ()
+resetTodayCoinsAndAdjustLifetime driverId timeDiffFromUtc = do
+  now <- getCurrentTime
+  let istTime = addUTCTime (secondsToNominalDiffTime timeDiffFromUtc) now
+      currentDate = show $ utctDay istTime
+  todayCoinHistory <- B.runInReplica $ CHistory.getCoinEventSummary driverId istTime (secondsToNominalDiffTime timeDiffFromUtc)
+  let reversalAlreadyApplied = any (\historyItem -> historyItem.eventFunction == DCT.FraudCoinsReversal) todayCoinHistory
+      todayAddedCoins = sum $ map (.coins) $ filter (\historyItem -> historyItem.coins > 0) todayCoinHistory
+  when (todayAddedCoins > 0 && not reversalAlreadyApplied) $ do
+    forM_ (listToMaybe todayCoinHistory) $ \historyItem -> do
+      reversalTxnId <- generateGUIDText
+      resetEntityId <- generateGUIDText
+      CHistory.updateCoinEvent $
+        DTCC.CoinHistory
+          { id = Id reversalTxnId,
+            driverId = driverId.getId,
+            merchantId = historyItem.merchantId,
+            merchantOptCityId = historyItem.merchantOptCityId,
+            eventFunction = DCT.FraudCoinsReversal,
+            coins = negate todayAddedCoins,
+            status = Used,
+            createdAt = now,
+            updatedAt = now,
+            expirationAt = Nothing,
+            coinsUsed = 0,
+            bulkUploadTitle = Nothing,
+            displayName = Nothing,
+            entityId = Just resetEntityId,
+            vehicleCategory = historyItem.vehicleCategory,
+            serviceTierType = historyItem.serviceTierType
+          }
+    driver <- B.runInReplica $ Person.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+    void $ Person.updateTotalEarnedCoins (driver.totalEarnedCoins - todayAddedCoins) driverId
+    expirationPeriod <- getExpirationSeconds timeDiffFromUtc
+    safeIncrBy (mkCoinAccumulationByDriverIdKey driverId currentDate) (negate $ fromIntegral todayAddedCoins) driverId timeDiffFromUtc
+    Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkCoinAccumulationByDriverIdKey driverId currentDate) expirationPeriod
+
+-- | @mbRideArea@ is the current ride's special-zone 'SL.Area' (Nothing for a
+-- non-ride event). Its pickup / drop special-location ids are extracted here and
+-- matched per-leg against a config's 'DCT.RidesCompletedInSpecialLocation' scope:
+-- a Pickup/Drop milestone matches on that leg alone (regardless of the other),
+-- and PickupDrop requires both — so we compare the ids, not the whole Area.
+driverCoinsEvent :: (EventFlow m r, Finance.HasActorInfo m r, PostActionsEnv r) => Id DP.Person -> Maybe DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsEventType -> Maybe Text -> Maybe DTVeh.VehicleVariant -> Maybe DTC.ServiceTierType -> Maybe [LYT.ConfigVersionMap] -> Maybe SL.Area -> m ()
+driverCoinsEvent driverId mbDriver merchantId merchantOpCityId eventType entityId mbVehVarient mbServiceTierType mbConfigVersionMap mbRideArea = do
+  let mbRidePickupSpecialLocationId = mbRideArea >>= SL.pickupSpecialZoneIdFromArea
+      mbRideDropSpecialLocationId = mbRideArea >>= SL.dropSpecialZoneIdFromArea
+      vehCategory = maybe (DTVeh.getVehicleCategoryFromVehicleVariantDefault mbVehVarient) DTVeh.castServiceTierToVehicleCategory mbServiceTierType
+      tripCatType = case eventType of
+        DCT.EndRide {tripCategoryType} -> tripCategoryType
+        _ -> DCT.DynamicOfferTrip
+  logDebug $ "Driver Coins Event Triggered for merchantOpCityId - " <> merchantOpCityId.getId <> " and driverId - " <> driverId.getId <> "and vehicle category - " <> show vehCategory
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  mbDriverStats <- B.runInReplica $ QDriverStats.findByPrimaryKey driverId
+  logDebug $ "Driver stats present: " <> show (isJust mbDriverStats)
+  -- fetch driver fleet here
+  mbFleetDriverAssociation <- QFDAE.findByDriverId driverId True
+  logDebug $ "Fleet association present: " <> show (isJust mbFleetDriverAssociation)
+  -- derive fleetOwnerId and fetch fleet config if present
+  let mbFleetOwnerId = (\fda -> Id fda.fleetOwnerId) <$> mbFleetDriverAssociation
+  logDebug $ "Fleet owner id: " <> show (getId <$> mbFleetOwnerId)
+  mbFleetConfig <- traverse QFC.findByPrimaryKey mbFleetOwnerId
+  logDebug $ "Fleet config present: " <> show (maybe False isJust mbFleetConfig)
+  -- extract blacklists
+  let blacklistedEventsByFleet = case mbFleetConfig of
+        Just (Just fc) -> fromMaybe [] (DFC.blacklistCoinEvents fc)
+        _ -> []
+      blacklistedEventsByDriver = fromMaybe [] (DDS.blacklistCoinEvents =<< mbDriverStats)
+      combinedBlacklist = blacklistedEventsByDriver <> blacklistedEventsByFleet
+  let incentiveCohortFunctions = maybe [] (extractDriverIncentiveCohortFunctions . (.driverTag)) mbDriver
+  -- Wallet-subscription cities: rewards stay coins (which can pay the subscription only); cash
+  -- straight into the wallet would end up paying GST.
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig
+  if fromMaybe False transporterConfig.enableDirectWalletIncentives && not walletSubscriptionCity
+    then do
+      mbFinanceFleetOwnerId <- QFDAE.resolveFinanceFleetOwnerId driverId ((.fleetOwnerId) <$> mbFleetDriverAssociation)
+      driverMonetaryRewardEvent driverId merchantId merchantOpCityId eventType entityId vehCategory mbConfigVersionMap transporterConfig combinedBlacklist (Id <$> mbFinanceFleetOwnerId)
+    else case eventType of
+      DCT.Cancellation {} ->
+        -- Cancellation coins are FULLY matrix-driven: the consequence-matrix row is both
+        -- the gate and the amount, so coin_config plays no part for this event (its
+        -- Cancellation rows are dead config). Driver/fleet coin blacklists still apply.
+        handleCancellationCoinsFromMatrix driverId merchantId merchantOpCityId eventType transporterConfig combinedBlacklist entityId vehCategory mbServiceTierType
+      _ -> do
+        let baseDims =
+              CoinsConfigDimensions
+                { merchantOptCityId = merchantOpCityId.getId,
+                  eventName = Just (show eventType),
+                  merchantId = Just merchantId.getId,
+                  active = Just True,
+                  vehicleCategory = Just vehCategory,
+                  tripCategoryType = Just tripCatType,
+                  eventFunction = Nothing,
+                  configId = Nothing,
+                  serviceTierType = Nothing
+                }
+        -- Try with serviceTierType first, fall back to Nothing (mirrors old CachedQueries logic)
+        coinConfiguration <- do
+          result <- case mbServiceTierType of
+            Just stt -> do
+              res <- getConfig (baseDims {serviceTierType = Just stt}) (Just (SQCC.fetchFunctionsOnEventbasis eventType merchantId merchantOpCityId (Just vehCategory) (Just stt) tripCatType))
+              if null res then pure [] else pure res
+            Nothing -> pure []
+          if null result
+            then getConfig baseDims (Just (SQCC.fetchFunctionsOnEventbasis eventType merchantId merchantOpCityId (Just vehCategory) Nothing tripCatType))
+            else return result
+        -- Self-scoped RidesCompleted variants carry their scope in the function
+        -- itself; gate them to rides that actually match, so a milestone can only
+        -- be reached (and only re-checked) on a matching ride.
+        let matchesRideScoping cc = case cc.eventFunction of
+              DCT.RidesCompletedOnServiceTier tier _ -> mbServiceTierType == Just tier
+              DCT.RidesCompletedInSpecialLocation area _ -> case area of
+                SL.Pickup slId _ -> mbRidePickupSpecialLocationId == Just slId.getId
+                SL.Drop slId -> mbRideDropSpecialLocationId == Just slId.getId
+                SL.PickupDrop pickupSlId dropSlId _ -> mbRidePickupSpecialLocationId == Just pickupSlId.getId && mbRideDropSpecialLocationId == Just dropSlId.getId
+                SL.Default -> False
+              DCT.SpotRideCompleted _ ->
+                case eventType of
+                  DCT.EndRide {tripCategoryType = DCT.OTPRideTrip, isSpotDerived = True} -> True
+                  _ -> False
+              _ -> True
+            scopedCoinConfiguration = filter matchesRideScoping coinConfiguration
+        let applicableCoinConfiguration =
+              if null incentiveCohortFunctions
+                then scopedCoinConfiguration
+                else filter (\cc -> cc.eventFunction `elem` incentiveCohortFunctions) scopedCoinConfiguration
+
+        let filteredConfigAll =
+              if null incentiveCohortFunctions
+                then filter (\cc -> cc.eventFunction `notElem` combinedBlacklist && not (isDriverIncentiveCohortFunction cc.eventFunction)) applicableCoinConfiguration
+                else filter (\cc -> cc.eventFunction `notElem` combinedBlacklist) applicableCoinConfiguration
+
+        now <- getCurrentTime
+        let timeBoundReferenceUtc = case eventType of
+              DCT.EndRide {ride} -> rideTimeBoundReferenceUtc ride
+              _ -> now
+            localTime = addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc) timeBoundReferenceUtc
+            -- Prefer configs with a real (non-Unbounded) timeBound that matches ride start time.
+            -- Fallback: unbounded/null timebound configs (preserves existing day-wide cohort flow).
+            letTimeBounds =
+              [ CoinConfigWithTimeBounds cc tb
+                | cc <- filteredConfigAll,
+                  Just tb <- [cc.timeBounds],
+                  tb /= TB.Unbounded
+              ]
+            wrappedTimeBoundConfigs = TB.findBoundedDomain letTimeBounds localTime
+            timeBoundConfigs = (.coinsConfig) <$> wrappedTimeBoundConfigs
+            selectedConfigs =
+              if null timeBoundConfigs
+                then filter (\cc -> fromMaybe TB.Unbounded cc.timeBounds == TB.Unbounded) filteredConfigAll
+                else timeBoundConfigs
+            metricWindow =
+              case listToMaybe wrappedTimeBoundConfigs of
+                Just wrapped -> IncentiveMetrics.mkIncentiveWindowKey localTime wrapped.timeBounds
+                _ -> IncentiveMetrics.unBoundedWindowKey
+
+        logInfo $ "Coin events for driver " <> driverId.getId <> " - DriverBlacklist: " <> show blacklistedEventsByDriver <> ", FleetBlacklist: " <> show blacklistedEventsByFleet <> ", IncentiveFunctions: " <> show incentiveCohortFunctions <> ", Total: " <> show (map (.eventFunction) coinConfiguration) <> ", Applicable: " <> show (map (.eventFunction) applicableCoinConfiguration) <> ", Filtered: " <> show (map (.eventFunction) filteredConfigAll) <> ", Selected(timeBoundPrefer): " <> show (map (.eventFunction) selectedConfigs)
+        logDebug $
+          "Coin timebound selection - driverId: "
+            <> driverId.getId
+            <> ", timeBoundReferenceUtc: "
+            <> show timeBoundReferenceUtc
+            <> ", localTime: "
+            <> show localTime
+            <> ", metricWindow: "
+            <> show metricWindow
+            <> ", candidateTimeBoundConfigs: "
+            <> show (map (\c -> (c.coinsConfig.eventFunction, c.timeBounds)) letTimeBounds)
+            <> ", matchedTimeBoundConfigs: "
+            <> show (map (.eventFunction) timeBoundConfigs)
+
+        if null selectedConfigs
+          then do
+            logInfo "All coin events blacklisted or no matching timebound/unbounded config; skipping award"
+            pure ()
+          else do
+            finalCoinsValue <-
+              sum
+                <$> forM
+                  selectedConfigs
+                  ( \cc ->
+                      calculateCoins
+                        eventType
+                        driverId
+                        merchantId
+                        merchantOpCityId
+                        cc
+                        cc.expirationAt
+                        cc.coins
+                        transporterConfig
+                        entityId
+                        vehCategory
+                        mbServiceTierType
+                        metricWindow
+                  )
+            logInfo $ "Awarding coins: " <> show finalCoinsValue
+            updateDriverCoins driverId finalCoinsValue transporterConfig.timeDiffFromUtc
+
+-- | Matrix-only cancellation coin path (no coin_config lookup): amount + expiry come
+-- from the consequence-matrix row's CoinDeduction/CoinAddition.
+-- The event function is derived from the sign of the delta purely for history/notification
+-- labelling. The direct-wallet-incentive mode keeps its own (wallet-config) path.
+handleCancellationCoinsFromMatrix :: (EventFlow m r, Hedis.HedisLTSFlowEnv r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsEventType -> TransporterConfig -> [DCT.DriverCoinsFunctionType] -> Maybe Text -> DTV.VehicleCategory -> Maybe DTC.ServiceTierType -> m ()
+handleCancellationCoinsFromMatrix driverId merchantId merchantOpCityId eventType transporterConfig combinedBlacklist entityId vehCategory mbServiceTierType =
+  case eventType of
+    DCT.Cancellation {consequenceCoins, consequenceRowId} -> do
+      let (coins, mbExpiry) = case consequenceCoins of
+            Just (delta, expiryOverride) -> (delta, expiryOverride)
+            Nothing -> (0, Nothing)
+          eventFunction = if coins < 0 then DCT.BookingCancellationPenalisaton else DCT.BookingCancellationCompensation
+      logInfo $ "Cancellation coins from consequence matrix row " <> show consequenceRowId <> ": " <> show coins <> " expiryOverride=" <> show mbExpiry
+      if coins == 0 || eventFunction `elem` combinedBlacklist
+        then logInfo $ "Cancellation coins skipped for driver " <> driverId.getId <> ": coins=" <> show coins <> " blacklisted=" <> show (eventFunction `elem` combinedBlacklist)
+        else do
+          coinsValue <- updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbExpiry coins entityId vehCategory mbServiceTierType Nothing
+          updateDriverCoins driverId coinsValue transporterConfig.timeDiffFromUtc
+    _ -> pure ()
+
+data CoinConfigWithTimeBounds = CoinConfigWithTimeBounds
+  { coinsConfig :: DTCoinsConfig.CoinsConfig,
+    timeBounds :: TB.TimeBound
+  }
+
+extractDriverIncentiveCohortFunctions :: Maybe [LYT.TagNameValueExpiry] -> [DCT.DriverCoinsFunctionType]
+extractDriverIncentiveCohortFunctions =
+  maybe [] (concatMap parseDriverIncentiveTag)
+  where
+    parseDriverIncentiveTag (LYT.TagNameValueExpiry rawTagText) =
+      case T.splitOn "#" rawTagText of
+        ("Incentive" : tagValueText : _) ->
+          let parsedFunctions = mapMaybe (readMaybe . T.unpack . T.strip) (T.splitOn "&" tagValueText)
+           in filter isDriverIncentiveCohortFunction parsedFunctions
+        _ -> []
+
+isDriverIncentiveCohortFunction :: DCT.DriverCoinsFunctionType -> Bool
+isDriverIncentiveCohortFunction = \case
+  DCT.DriverIncentiveCohortRidesCompleted _ -> True
+  DCT.DriverIncentiveCohortRidesCompletedSlot _ _ -> True
+  _ -> False
+
+isDriverIncentiveCohortRidesCompletedFunction :: DCT.DriverCoinsFunctionType -> Bool
+isDriverIncentiveCohortRidesCompletedFunction = \case
+  DCT.DriverIncentiveCohortRidesCompleted _ -> True
+  DCT.DriverIncentiveCohortRidesCompletedSlot _ _ -> True
+  _ -> False
+
+hasNonUnboundedTimeBound :: DTCoinsConfig.CoinsConfig -> Bool
+hasNonUnboundedTimeBound cc = case cc.timeBounds of
+  Just tb -> tb /= TB.Unbounded
+  Nothing -> False
+
+calculateCoins :: (EventFlow m r, PostActionsEnv r) => DCT.DriverCoinsEventType -> Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DTCoinsConfig.CoinsConfig -> Maybe Int -> Int -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe DTC.ServiceTierType -> IncentiveMetrics.IncentiveWindowKey -> m Int
+calculateCoins eventType driverId merchantId merchantOpCityId coinsConfig mbexpirationTime numCoins transporterConfig entityId vehCategory mbServiceTierType metricWindow = do
+  let eventFunction = coinsConfig.eventFunction
+      displayName = coinsConfig.displayName
+  case eventType of
+    DCT.Rating {..} -> hRating driverId merchantId merchantOpCityId ratingValue ride eventFunction mbexpirationTime numCoins transporterConfig entityId vehCategory mbServiceTierType displayName
+    DCT.EndRide {..} -> hEndRide driverId merchantId merchantOpCityId isDisabled coinsRewardedOnGoldTierRide ride metroRideType tripCategoryType coinsConfig mbexpirationTime numCoins transporterConfig entityId vehCategory mbServiceTierType metricWindow
+    DCT.DriverToCustomerReferral {..} -> hDriverReferral driverId merchantId merchantOpCityId ride eventFunction mbexpirationTime numCoins transporterConfig entityId vehCategory mbServiceTierType displayName
+    DCT.LMS -> hLms driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins transporterConfig entityId vehCategory mbServiceTierType displayName
+    DCT.LMSBonus -> hLms driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins transporterConfig entityId vehCategory mbServiceTierType displayName
+    _ -> pure 0
+
+hLms :: (EventFlow m r, Hedis.HedisFlow m r, Hedis.HedisLTSFlowEnv r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsFunctionType -> Maybe Int -> Int -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe DTC.ServiceTierType -> Maybe Text -> m Int
+hLms driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins _ entityId vehCategory mbServiceTierType displayName = do
+  logDebug $ "Driver Coins Handle LMS Event Triggered - " <> show eventFunction
+  case eventFunction of
+    DCT.QuizQuestionCompleted ->
+      runActionWhenValidConditions
+        [ pure True
+        ]
+        $ updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType displayName
+    DCT.BonusQuizCoins ->
+      runActionWhenValidConditions
+        [ pure True
+        ]
+        $ updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType displayName
+    _ -> pure 0
+
+hRating :: EventFlow m r => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Int -> DR.Ride -> DCT.DriverCoinsFunctionType -> Maybe Int -> Int -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe DTC.ServiceTierType -> Maybe Text -> m Int
+hRating driverId merchantId merchantOpCityId ratingValue ride eventFunction mbexpirationTime numCoins _ entityId vehCategory mbServiceTierType displayName = do
+  logDebug $ "Driver Coins Handle Rating Event Triggered - " <> show eventFunction
+  case eventFunction of
+    DCT.OneOrTwoStarRating ->
+      runActionWhenValidConditions
+        [ pure (ratingValue == 1 || ratingValue == 2),
+          pure $ isValidRide ride
+        ]
+        $ updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType displayName
+    DCT.FiveStarRating ->
+      runActionWhenValidConditions
+        [ pure $ ratingValue == 5,
+          pure $ isValidRide ride
+        ]
+        $ updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType displayName
+    _ -> pure 0
+
+hEndRide :: (EventFlow m r, PostActionsEnv r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Bool -> Maybe Int -> DR.Ride -> MetroRideType -> DCT.TripCategoryType -> DTCoinsConfig.CoinsConfig -> Maybe Int -> Int -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe DTC.ServiceTierType -> IncentiveMetrics.IncentiveWindowKey -> m Int
+hEndRide driverId merchantId merchantOpCityId isDisabled coinsRewardedOnGoldTierRide _ride metroRideType tripCategoryType coinsConfig mbexpirationTime numCoins _transporterConfig entityId vehCategory mbServiceTierType metricWindow = do
+  let eventFunction = coinsConfig.eventFunction
+      displayName = coinsConfig.displayName
+      awardCoins = updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType displayName
+  logDebug $ "Driver Coins Handle EndRide Event Triggered - " <> show eventFunction
+  case eventFunction of
+    DCT.RidesCompleted a -> do
+      validRideCount <- case tripCategoryType of
+        DCT.OTPRideTrip -> fromMaybe 0 <$> getOTPValidRideCountByDriverIdKey driverId
+        DCT.DynamicOfferTrip -> fromMaybe 0 <$> getValidRideCountByDriverIdKey driverId
+      runActionWhenValidConditions
+        [ pure (validRideCount == a)
+        ]
+        awardCoins
+    DCT.RidesCompletedOnServiceTier tier a -> do
+      -- Milestone counted within one vehicle service tier. matchesRideScoping (in
+      -- driverCoinsEvent) already ensures this config only reaches here on a ride
+      -- of that service tier, so the count reaches the threshold on a matching ride.
+      scopedCount <- fromMaybe 0 <$> getScopedValidRideCount tripCategoryType driverId (":ServiceTier:" <> show tier)
+      logDebug $ "RidesCompletedOnServiceTier - driverId: " <> driverId.getId <> ", serviceTier: " <> show tier <> ", count: " <> show scopedCount <> ", threshold: " <> show a
+      runActionWhenValidConditions
+        [pure (scopedCount == a)]
+        awardCoins
+    DCT.RidesCompletedInSpecialLocation area a -> do
+      -- Milestone counted within one special location (pickup, drop, or the
+      -- pickup+drop pair, per the Area). Gated to matching rides by
+      -- matchesRideScoping, same as the variant case above. Default carries no
+      -- special location: it never matches a ride (matchesRideScoping returns
+      -- False) and has no scoped counter, so award nothing -- never fall back to
+      -- an empty suffix, which would read the driver's global ride counter and
+      -- collide with plain RidesCompleted.
+      let mbSuffix = case area of
+            SL.Pickup slId _ -> Just (":PickupSL:" <> slId.getId)
+            SL.Drop slId -> Just (":DropSL:" <> slId.getId)
+            SL.PickupDrop pickupSlId dropSlId _ -> Just (":PickupSL:" <> pickupSlId.getId <> ":DropSL:" <> dropSlId.getId)
+            SL.Default -> Nothing
+      case mbSuffix of
+        Nothing -> pure 0
+        Just suffix -> do
+          scopedCount <- fromMaybe 0 <$> getScopedValidRideCount tripCategoryType driverId suffix
+          logDebug $ "RidesCompletedInSpecialLocation - driverId: " <> driverId.getId <> ", area: " <> show area <> ", count: " <> show scopedCount <> ", threshold: " <> show a
+          runActionWhenValidConditions
+            [pure (scopedCount == a)]
+            awardCoins
+    DCT.DriverIncentiveCohortRidesCompleted a -> do
+      -- Timebound config: peak-window ride count. Unbounded: existing day key.
+      validRideCount <- getCohortValidRideCount driverId tripCategoryType metricWindow
+      logDebug $
+        "DriverIncentiveCohortRidesCompleted check - driverId: "
+          <> driverId.getId
+          <> ", threshold: "
+          <> show a
+          <> ", window: "
+          <> show metricWindow
+          <> ", validRideCount: "
+          <> show validRideCount
+          <> ", configTimeBounds: "
+          <> show coinsConfig.timeBounds
+      runActionWhenValidConditions
+        [ pure (validRideCount == a)
+        ]
+        awardCoins
+    DCT.DriverIncentiveCohortRidesCompletedSlot slot a -> do
+      validRideCount <- getCohortValidRideCount driverId tripCategoryType metricWindow
+      logDebug $
+        "DriverIncentiveCohortRidesCompletedSlot check - driverId: "
+          <> driverId.getId
+          <> ", slot: "
+          <> slot
+          <> ", threshold: "
+          <> show a
+          <> ", window: "
+          <> show metricWindow
+          <> ", validRideCount: "
+          <> show validRideCount
+          <> ", configTimeBounds: "
+          <> show coinsConfig.timeBounds
+      runActionWhenValidConditions
+        [ pure (validRideCount == a)
+        ]
+        awardCoins
+    DCT.PurpleRideCompleted ->
+      runActionWhenValidConditions
+        [ pure isDisabled
+        ]
+        awardCoins
+    DCT.GoldTierRideCompleted -> do
+      let goldTierRide = isJust coinsRewardedOnGoldTierRide
+      runActionWhenValidConditions
+        [ pure goldTierRide
+        ]
+        awardCoins
+    DCT.SpotRideCompleted a -> do
+      spotRideCount <- fromMaybe 0 <$> getSpotRideCountByDriverIdKey driverId
+      logInfo $ "SpotRideCompleted check driverId=" <> driverId.getId <> " rideId=" <> show entityId <> " count=" <> show spotRideCount <> " threshold=" <> show a
+      runActionWhenValidConditions
+        [pure (spotRideCount == a)]
+        awardCoins
+    DCT.MetroRideCompleted mRideType maybeCount -> do
+      metroRideCount <- fromMaybe 0 <$> getMetroRideCountByDriverIdKey driverId mRideType
+      logDebug $ "Metro Ride Type DB - " <> show mRideType <> "and count - " <> show maybeCount <> "Metro Ride Count from Redis - " <> show metroRideCount
+      let conditionsForEveryRide = [pure (mRideType == metroRideType)]
+      let conditionsForXRide = maybe [pure False] (\cnt -> conditionsForEveryRide ++ [pure (metroRideCount == cnt)]) maybeCount
+      if isJust maybeCount
+        then
+          runActionWhenValidConditions
+            conditionsForXRide
+            awardCoins
+        else
+          if isNothing maybeCount
+            then
+              runActionWhenValidConditions
+                conditionsForEveryRide
+                awardCoins
+            else pure 0
+    _ -> pure 0
+
+hDriverReferral :: EventFlow m r => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DR.Ride -> DCT.DriverCoinsFunctionType -> Maybe Int -> Int -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe DTC.ServiceTierType -> Maybe Text -> m Int
+hDriverReferral driverId merchantId merchantOpCityId ride eventFunction mbexpirationTime numCoins _ entityId vehCategory mbServiceTierType displayName = do
+  logDebug $ "Driver Coins Handle Referral Event Triggered - " <> show eventFunction
+  case eventFunction of
+    DCT.DriverReferral ->
+      runActionWhenValidConditions
+        [ pure $ isValidRide ride
+        ]
+        $ updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType displayName
+    _ -> pure 0
+
+-- | Returns the coin delta and the matrix row's expiry override (both from the row's
+-- driverDeduction CoinDeduction variant; a MONEY deduction or matrix miss yields 0).
+runActionWhenValidConditions :: EventFlow m r => [m Bool] -> m Int -> m Int
+runActionWhenValidConditions conditions action = do
+  isValid <- checkAllConditions conditions
+  if isValid
+    then do action
+    else pure 0
+  where
+    checkAllConditions [] = pure True
+    checkAllConditions (condition : xs) = do
+      isValid <- condition
+      if isValid then checkAllConditions xs else pure False
+
+updateEventAndGetCoinsvalue :: (EventFlow m r, Hedis.HedisLTSFlowEnv r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsFunctionType -> Maybe Int -> Int -> Maybe Text -> DTV.VehicleCategory -> Maybe DTC.ServiceTierType -> Maybe Text -> m Int
+updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType mbDisplayName = do
+  numCoins' <-
+    updateEventAndGetCoinsvalueWithoutNotification
+      driverId
+      merchantId
+      merchantOpCityId
+      eventFunction
+      mbexpirationTime
+      numCoins
+      entityId
+      vehCategory
+      mbServiceTierType
+      mbDisplayName
+  case eventFunction of
+    DCT.BookingCancellationPenalisaton -> do
+      sendCoinsNotification merchantOpCityId driverId numCoins' eventFunction
+    _ -> do
+      when (numCoins' > 0) $ do
+        case eventFunction of
+          DCT.MetroRideCompleted _ _ -> do
+            logDebug "metro notification case for coins"
+            sendCoinsNotificationV3 merchantOpCityId driverId numCoins' eventFunction
+          _ -> sendCoinsNotification merchantOpCityId driverId numCoins' eventFunction
+  pure numCoins'
+
+updateEventAndGetCoinsvalueWithoutNotification ::
+  (EventFlow m r, Hedis.HedisLTSFlowEnv r) =>
+  Id DP.Person ->
+  Id DM.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  DCT.DriverCoinsFunctionType ->
+  Maybe Int ->
+  Int ->
+  Maybe Text ->
+  DTV.VehicleCategory ->
+  Maybe DTC.ServiceTierType ->
+  Maybe Text ->
+  m Int
+updateEventAndGetCoinsvalueWithoutNotification driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType mbDisplayName = do
+  now <- getCurrentTime
+  newId <- generateGUID
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  currentBalance <- getCoinsByDriverId driverId transporterConfig.timeDiffFromUtc
+  let expiryTime =
+        if currentBalance < 0
+          then Nothing -- if current balance is negative we dont expire the coins.
+          else fmap (\expirationTime -> UTCTime (utctDay $ addUTCTime (fromIntegral expirationTime) now) 0) mbexpirationTime
+      status_ = if numCoins > 0 then Remaining else Used
+  let driverCoinEvent =
+        DTCC.CoinHistory
+          { id = newId,
+            driverId = driverId.getId,
+            merchantId = merchantId.getId,
+            merchantOptCityId = merchantOpCityId.getId,
+            eventFunction = eventFunction,
+            displayName = mbDisplayName,
+            coins = numCoins,
+            status = status_,
+            createdAt = now,
+            updatedAt = now,
+            expirationAt = expiryTime,
+            coinsUsed = 0,
+            bulkUploadTitle = Nothing,
+            entityId = entityId,
+            vehicleCategory = Just vehCategory,
+            serviceTierType = mbServiceTierType
+          }
+  CHistory.updateCoinEvent driverCoinEvent
+  pure numCoins
+
+awardJourneyMilestoneCoins ::
+  (EventFlow m r, Hedis.HedisLTSFlowEnv r) =>
+  Id DP.Person ->
+  Id DM.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  Text ->
+  Maybe Int ->
+  Int ->
+  Maybe Text ->
+  DTV.VehicleCategory ->
+  Maybe DTC.ServiceTierType ->
+  m Int
+awardJourneyMilestoneCoins driverId merchantId merchantOpCityId journeyName mbexpirationTime numCoins entityId vehCategory mbServiceTierType =
+  updateEventAndGetCoinsvalueWithoutNotification
+    driverId
+    merchantId
+    merchantOpCityId
+    (DCT.IncentiveJourneyMilestoneCompleted journeyName)
+    mbexpirationTime
+    numCoins
+    entityId
+    vehCategory
+    mbServiceTierType
+    (Just (TK.coinLabelText TK.CampaignBonus))
+
+-- This function is to be removed after next apk deployment
+sendCoinsNotificationV3 :: (EventFlow m r, Hedis.HedisFlow m r, Hedis.HedisLTSFlowEnv r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> Int -> DCT.DriverCoinsFunctionType -> m ()
+sendCoinsNotificationV3 merchantOpCityId driverId coinsValue (DCT.MetroRideCompleted metroRideType _) =
+  B.runInReplica (Person.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)) >>= \driver ->
+    let language = fromMaybe L.ENGLISH driver.language
+        entityData = Notify.CoinsNotificationData {coins = coinsValue, event = DCT.MetroRideCompleted metroRideType Nothing}
+     in (storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_MetroMessage metroRideType)) >>= processMessage driver entityData
+  where
+    processMessage driver entityData mbCoinsMessage =
+      case mbCoinsMessage of
+        Just coinsMessage ->
+          case T.splitOn " | " coinsMessage of
+            [title, description] ->
+              Notify.sendCoinsNotificationV3 merchantOpCityId (Notify.prebuiltPushContent title (replaceCoinsValue description)) driver (driver.deviceToken) entityData metroRideType
+            _ -> logDebug "Invalid message format."
+        Nothing -> logDebug "Could not find Translations."
+    replaceCoinsValue = T.replace "{#pointsValue#}" (T.pack $ show coinsValue)
+sendCoinsNotificationV3 _merchantOpCityId _driverId _coinsValue _eventFunction = pure ()
+
+sendCoinsNotificationV2 :: (EventFlow m r, Hedis.HedisFlow m r, Hedis.HedisLTSFlowEnv r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> HighPrecMoney -> Int -> DCT.DriverCoinsFunctionType -> m ()
+sendCoinsNotificationV2 merchantOpCityId driverId amount coinsValue (DCT.BulkUploadFunctionV2 messageKey) = do
+  B.runInReplica (Person.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)) >>= \driver ->
+    let language = fromMaybe L.ENGLISH driver.language
+     in (storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message messageKey)) >>= processMessage driver amount
+  where
+    processMessage driver amount' mbCoinsMessage =
+      case mbCoinsMessage of
+        Just coinsMessage ->
+          case T.splitOn " | " coinsMessage of
+            [title, description] -> do
+              let descriptionReplaced = replaceAmountValue amount' $ replaceCoinsValue description
+              Notify.sendNotificationToDriver merchantOpCityId FCM.SHOW Nothing FCM.COINS_SUCCESS (Notify.prebuiltPushContent title descriptionReplaced) driver (driver.deviceToken)
+            _ -> logDebug "Invalid message format."
+        Nothing -> logDebug "Could not find Translations."
+    replaceCoinsValue = T.replace "{#coinsValue#}" (T.pack $ show coinsValue)
+    replaceAmountValue amount' = T.replace "{#amountValue#}" (T.pack $ show amount')
+sendCoinsNotificationV2 _merchantOpCityId _driverId _amount _coinsValue _eventFunction = pure ()
+
+sendCoinsNotification :: (EventFlow m r, Hedis.HedisFlow m r, Hedis.HedisLTSFlowEnv r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> Int -> DCT.DriverCoinsFunctionType -> m ()
+sendCoinsNotification merchantOpCityId driverId coinsValue eventFunction =
+  B.runInReplica (Person.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)) >>= \driver ->
+    let language = fromMaybe L.ENGLISH driver.language
+        queryType = if coinsValue > 0 then CoinAdded else CoinSubtracted
+        entityData = Notify.CoinsNotificationData {coins = coinsValue, event = eventFunction}
+     in (storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message queryType)) >>= processMessage driver entityData
+  where
+    processMessage driver entityData mbCoinsMessage =
+      case mbCoinsMessage of
+        Just coinsMessage ->
+          case T.splitOn " | " coinsMessage of
+            [title, description] ->
+              Notify.sendCoinsNotification merchantOpCityId (Notify.prebuiltPushContent title (replaceCoinsValue description)) driver (driver.deviceToken) entityData
+            _ -> logDebug "Invalid message format."
+        Nothing -> logDebug "Could not find Translations."
+    replaceCoinsValue = T.replace "{#coinsValue#}" (T.pack $ show coinsValue)
+
+getExpirationSeconds :: MonadFlow m => Seconds -> m Int
+getExpirationSeconds timeDiffFromUtc = do
+  now <- getCurrentTime
+  let istTime = addUTCTime (secondsToNominalDiffTime timeDiffFromUtc) now
+  let expirationSeconds = round $ diffUTCTime (UTCTime (addDays 1 $ utctDay istTime) 0) istTime -- expire at 12:00 AM IST
+  pure expirationSeconds
+
+incrementValidRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
+incrementValidRideCount driverId expirationPeriod incrementValue = do
+  validRideCountKeyExists <- getValidRideCountByDriverIdKey driverId
+  case validRideCountKeyExists of
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkValidRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
+    Nothing -> setValidRideCountByDriverIdKey driverId expirationPeriod incrementValue
+
+mkCoinAccumulationByDriverIdKey :: Id DP.Person -> Text -> Text
+mkCoinAccumulationByDriverIdKey driverId date = "DriverCoinBalance:DriverId:" <> driverId.getId <> ":" <> date
+
+-- | Wallet Incentive Pipeline
+driverMonetaryRewardEvent :: (EventFlow m r, Finance.HasActorInfo m r, PostActionsEnv r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsEventType -> Maybe Text -> DTV.VehicleCategory -> Maybe [LYT.ConfigVersionMap] -> TransporterConfig -> [DCT.DriverCoinsFunctionType] -> Maybe (Id DP.Person) -> m ()
+driverMonetaryRewardEvent driverId merchantId merchantOpCityId eventType entityId vehCategory mbConfigVersionMap transporterConfig combinedBlacklist mbFleetOwnerId = do
+  monetaryRewardConfiguration <- CWCQ.fetchMonetaryRewardFunctionsOnEventbasis eventType merchantId merchantOpCityId vehCategory mbConfigVersionMap
+  let filteredConfigAll = filter (\wc -> DWC.eventFunction wc `notElem` combinedBlacklist) monetaryRewardConfiguration
+
+  if null filteredConfigAll
+    then do
+      logInfo "All wallet events blacklisted; skipping award"
+      pure ()
+    else do
+      forM_ filteredConfigAll (\wc -> calculateMonetaryRewardCash eventType driverId merchantId merchantOpCityId (DWC.eventFunction wc) (DWC.monetaryRewardAmount wc) transporterConfig entityId vehCategory mbFleetOwnerId)
+
+calculateMonetaryRewardCash :: (EventFlow m r, Finance.HasActorInfo m r, PostActionsEnv r) => DCT.DriverCoinsEventType -> Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsFunctionType -> HighPrecMoney -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe (Id DP.Person) -> m Bool
+calculateMonetaryRewardCash eventType driverId merchantId merchantOpCityId eventFunction amount transporterConfig entityId _ mbFleetOwnerId = do
+  case eventType of
+    DCT.EndRide {tripCategoryType} -> hMonetaryRewardEndRide driverId merchantId merchantOpCityId tripCategoryType eventFunction amount transporterConfig entityId mbFleetOwnerId
+    _ -> pure False
+
+runActionWhenValidMonetaryRewardConditions :: EventFlow m r => [m Bool] -> m Bool -> m Bool
+runActionWhenValidMonetaryRewardConditions conditions action = do
+  isValid <- checkAllConditions conditions
+  if isValid
+    then do action
+    else pure False
+  where
+    checkAllConditions [] = pure True
+    checkAllConditions (condition : xs) = do
+      isValid <- condition
+      if isValid then checkAllConditions xs else pure False
+
+hMonetaryRewardEndRide :: (EventFlow m r, Finance.HasActorInfo m r, PostActionsEnv r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.TripCategoryType -> DCT.DriverCoinsFunctionType -> HighPrecMoney -> TransporterConfig -> Maybe Text -> Maybe (Id DP.Person) -> m Bool
+hMonetaryRewardEndRide driverId merchantId merchantOpCityId tripCategoryType eventFunction amount transporterConfig entityId mbFleetOwnerId = do
+  case eventFunction of
+    DCT.RidesCompleted a -> do
+      validRideCount <- case tripCategoryType of
+        DCT.OTPRideTrip -> fromMaybe 0 <$> getOTPValidRideCountByDriverIdKey driverId
+        DCT.DynamicOfferTrip -> fromMaybe 0 <$> getValidRideCountByDriverIdKey driverId
+      runActionWhenValidMonetaryRewardConditions [pure (validRideCount == a)] $ updateEventAndGetMonetaryRewardCredit driverId merchantId merchantOpCityId eventFunction amount transporterConfig entityId mbFleetOwnerId
+    _ -> pure False
+
+updateEventAndGetMonetaryRewardCredit :: (EventFlow m r, Finance.HasActorInfo m r, PostActionsEnv r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsFunctionType -> HighPrecMoney -> TransporterConfig -> Maybe Text -> Maybe (Id DP.Person) -> m Bool
+updateEventAndGetMonetaryRewardCredit driverId merchantId merchantOpCityId eventFunction amount transporterConfig entityId mbFleetOwnerId = do
+  let referenceId = fromMaybe "wallet_incentive" entityId
+  logDebug $
+    "Wallet Incentive: crediting driver wallet"
+      <> " | driverId="
+      <> driverId.getId
+      <> " | eventFunction="
+      <> show eventFunction
+      <> " | amount="
+      <> show amount
+      <> " | currency="
+      <> show transporterConfig.currency
+      <> " | referenceId="
+      <> referenceId
+  let (counterparty, ownerId) = case mbFleetOwnerId of
+        Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId.getId)
+        Nothing -> (counterpartyDriver, driverId.getId)
+  res <-
+    SLFW.createWalletEntryDelta
+      counterparty
+      ownerId
+      amount
+      transporterConfig.currency
+      merchantId.getId
+      merchantOpCityId.getId
+      SLFW.walletReferenceWalletIncentive
+      referenceId
+      Nothing
+  case res of
+    Right _ -> pure True
+    Left err -> do
+      logError $ "Failed to credit driver wallet: " <> show err
+      pure False
+
+getCoinAccumulationByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Text -> m (Maybe Int)
+getCoinAccumulationByDriverIdKey driverId currentDate =
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.get (mkCoinAccumulationByDriverIdKey driverId currentDate)
+
+setCoinAccumulationByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Text -> Int -> Int -> m ()
+setCoinAccumulationByDriverIdKey driverId currentDate count expirationPeriod = do
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkCoinAccumulationByDriverIdKey driverId currentDate) (fromIntegral count)
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkCoinAccumulationByDriverIdKey driverId currentDate) expirationPeriod
+
+mkValidRideCountByDriverIdKey :: Id DP.Person -> Text
+mkValidRideCountByDriverIdKey driverId = "DriverValidRideCount:DriverId:" <> driverId.getId
+
+-- | Timebound-scoped valid ride count (DriverIncentiveCohortRidesCompleted peak window).
+-- Day/unbounded path keeps using mkValidRideCountByDriverIdKey (no :Window: suffix).
+mkValidRideCountByDriverIdWindowKey :: Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Text
+mkValidRideCountByDriverIdWindowKey driverId windowKey =
+  mkValidRideCountByDriverIdKey driverId <> ":Window:" <> IncentiveMetrics.windowSuffix windowKey
+
+getValidRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> m (Maybe Int)
+getValidRideCountByDriverIdKey driverId = Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.get (mkValidRideCountByDriverIdKey driverId)
+
+getValidRideCountByDriverIdWindowKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> m (Maybe Int)
+getValidRideCountByDriverIdWindowKey driverId windowKey =
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.get (mkValidRideCountByDriverIdWindowKey driverId windowKey)
+
+setValidRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
+setValidRideCountByDriverIdKey driverId expirationPeriod count = do
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkValidRideCountByDriverIdKey driverId) (fromIntegral count)
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkValidRideCountByDriverIdKey driverId) expirationPeriod
+
+setValidRideCountByDriverIdWindowKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Int -> Int -> m ()
+setValidRideCountByDriverIdWindowKey driverId windowKey expirationPeriod count = do
+  let key = mkValidRideCountByDriverIdWindowKey driverId windowKey
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter key (fromIntegral count)
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire key expirationPeriod
+
+incrementValidRideCountInWindow :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Int -> Int -> m ()
+incrementValidRideCountInWindow driverId windowKey expirationPeriod incrementValue = do
+  mbCount <- getValidRideCountByDriverIdWindowKey driverId windowKey
+  case mbCount of
+    Just _ ->
+      void $
+        Hedis.runInMasterCloudRedisCellWithCrossAppRedis $
+          Hedis.incrby Hedis.StrictCounter (mkValidRideCountByDriverIdWindowKey driverId windowKey) (fromIntegral incrementValue)
+    Nothing -> setValidRideCountByDriverIdWindowKey driverId windowKey expirationPeriod incrementValue
+
+mkOTPValidRideCountByDriverIdKey :: Id DP.Person -> Text
+mkOTPValidRideCountByDriverIdKey driverId = "DriverOTPValidRideCount:DriverId:" <> driverId.getId
+
+mkOTPValidRideCountByDriverIdWindowKey :: Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Text
+mkOTPValidRideCountByDriverIdWindowKey driverId windowKey =
+  mkOTPValidRideCountByDriverIdKey driverId <> ":Window:" <> IncentiveMetrics.windowSuffix windowKey
+
+getOTPValidRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> m (Maybe Int)
+getOTPValidRideCountByDriverIdKey driverId = Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.get (mkOTPValidRideCountByDriverIdKey driverId)
+
+getOTPValidRideCountByDriverIdWindowKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> m (Maybe Int)
+getOTPValidRideCountByDriverIdWindowKey driverId windowKey =
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.get (mkOTPValidRideCountByDriverIdWindowKey driverId windowKey)
+
+setOTPValidRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
+setOTPValidRideCountByDriverIdKey driverId expirationPeriod count = do
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkOTPValidRideCountByDriverIdKey driverId) (fromIntegral count)
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkOTPValidRideCountByDriverIdKey driverId) expirationPeriod
+
+setOTPValidRideCountByDriverIdWindowKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Int -> Int -> m ()
+setOTPValidRideCountByDriverIdWindowKey driverId windowKey expirationPeriod count = do
+  let key = mkOTPValidRideCountByDriverIdWindowKey driverId windowKey
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter key (fromIntegral count)
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire key expirationPeriod
+
+incrementOTPValidRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
+incrementOTPValidRideCount driverId expirationPeriod incrementValue = do
+  otpValidRideCountKeyExists <- getOTPValidRideCountByDriverIdKey driverId
+  case otpValidRideCountKeyExists of
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkOTPValidRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
+    Nothing -> setOTPValidRideCountByDriverIdKey driverId expirationPeriod incrementValue
+
+mkSpotRideCountByDriverIdKey :: Id DP.Person -> Text
+mkSpotRideCountByDriverIdKey driverId = "DriverSpotRideCount:DriverId:" <> driverId.getId
+
+getSpotRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> m (Maybe Int)
+getSpotRideCountByDriverIdKey driverId = Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.get (mkSpotRideCountByDriverIdKey driverId)
+
+setSpotRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
+setSpotRideCountByDriverIdKey driverId expirationPeriod count = do
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkSpotRideCountByDriverIdKey driverId) (fromIntegral count)
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkSpotRideCountByDriverIdKey driverId) expirationPeriod
+
+incrementSpotRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Int -> Int -> m ()
+incrementSpotRideCount driverId expirationPeriod incrementValue = do
+  spotRideCountKeyExists <- getSpotRideCountByDriverIdKey driverId
+  case spotRideCountKeyExists of
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkSpotRideCountByDriverIdKey driverId) (fromIntegral incrementValue)
+    Nothing -> setSpotRideCountByDriverIdKey driverId expirationPeriod incrementValue
+
+incrementOTPValidRideCountInWindow :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> IncentiveMetrics.IncentiveWindowKey -> Int -> Int -> m ()
+incrementOTPValidRideCountInWindow driverId windowKey expirationPeriod incrementValue = do
+  mbCount <- getOTPValidRideCountByDriverIdWindowKey driverId windowKey
+  case mbCount of
+    Just _ ->
+      void $
+        Hedis.runInMasterCloudRedisCellWithCrossAppRedis $
+          Hedis.incrby Hedis.StrictCounter (mkOTPValidRideCountByDriverIdWindowKey driverId windowKey) (fromIntegral incrementValue)
+    Nothing -> setOTPValidRideCountByDriverIdWindowKey driverId windowKey expirationPeriod incrementValue
+
+-- | Scoped valid-ride counters (vehicle variant / pickup special location / drop
+-- special location). These mirror the global DriverValidRideCount key with an
+-- extra scope suffix so a @RidesCompleted@ milestone can be counted within a
+-- scope instead of driver-globally. The base key follows the trip category (OTP
+-- vs DynamicOffer), matching the global counter's OTP/DynamicOffer split. An
+-- empty suffix resolves to the global key, so an unscoped config keeps the
+-- existing behaviour.
+mkScopedValidRideCountKey :: DCT.TripCategoryType -> Id DP.Person -> Text -> Text
+mkScopedValidRideCountKey tripCategoryType driverId scopeSuffix = baseKey <> scopeSuffix
+  where
+    baseKey = case tripCategoryType of
+      DCT.OTPRideTrip -> mkOTPValidRideCountByDriverIdKey driverId
+      _ -> mkValidRideCountByDriverIdKey driverId
+
+getScopedValidRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DCT.TripCategoryType -> Id DP.Person -> Text -> m (Maybe Int)
+getScopedValidRideCount tripCategoryType driverId scopeSuffix =
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.get (mkScopedValidRideCountKey tripCategoryType driverId scopeSuffix)
+
+incrementScopedValidRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DCT.TripCategoryType -> Id DP.Person -> Text -> Int -> Int -> m ()
+incrementScopedValidRideCount tripCategoryType driverId scopeSuffix expirationPeriod incrementValue = do
+  let key = mkScopedValidRideCountKey tripCategoryType driverId scopeSuffix
+  keyExists <- getScopedValidRideCount tripCategoryType driverId scopeSuffix
+  case keyExists of
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter key (fromIntegral incrementValue)
+    Nothing -> do
+      void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter key (fromIntegral incrementValue)
+      Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire key expirationPeriod
+
+-- | Increment all scoped valid-ride counters for one completed ride:
+-- service tier, pickup SL, drop SL, and the pickup+drop pair. The trip
+-- category selects the counter namespace (OTP vs DynamicOffer), matching
+-- the global counter split.
+incrementScopedValidRideCounts ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  DCT.TripCategoryType ->
+  Id DP.Person ->
+  DTC.ServiceTierType ->
+  Maybe Text -> -- pickup special-location id
+  Maybe Text -> -- drop special-location id
+  Int -> -- expiration period
+  m ()
+incrementScopedValidRideCounts tripCat driverId serviceTier mbPickupSL mbDropSL expirationPeriod = do
+  incrementScopedValidRideCount tripCat driverId (":ServiceTier:" <> show serviceTier) expirationPeriod 1
+  whenJust mbPickupSL $ \pslId ->
+    incrementScopedValidRideCount tripCat driverId (":PickupSL:" <> pslId) expirationPeriod 1
+  whenJust mbDropSL $ \dslId ->
+    incrementScopedValidRideCount tripCat driverId (":DropSL:" <> dslId) expirationPeriod 1
+  whenJust ((,) <$> mbPickupSL <*> mbDropSL) $ \(pslId, dslId) ->
+    incrementScopedValidRideCount tripCat driverId (":PickupSL:" <> pslId <> ":DropSL:" <> dslId) expirationPeriod 1
+
+-- | Ride count used by DriverIncentiveCohortRidesCompleted.
+-- TimeBoundWindow -> peak-scoped key; DayWindow (unbounded fallback) -> existing day key.
+getCohortValidRideCount ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id DP.Person ->
+  DCT.TripCategoryType ->
+  IncentiveMetrics.IncentiveWindowKey ->
+  m Int
+getCohortValidRideCount driverId tripCategoryType metricWindow =
+  case metricWindow of
+    IncentiveMetrics.DayWindow ->
+      case tripCategoryType of
+        DCT.OTPRideTrip -> fromMaybe 0 <$> getOTPValidRideCountByDriverIdKey driverId
+        DCT.DynamicOfferTrip -> fromMaybe 0 <$> getValidRideCountByDriverIdKey driverId
+    IncentiveMetrics.TimeBoundWindow _ ->
+      case tripCategoryType of
+        DCT.OTPRideTrip -> fromMaybe 0 <$> getOTPValidRideCountByDriverIdWindowKey driverId metricWindow
+        DCT.DynamicOfferTrip -> fromMaybe 0 <$> getValidRideCountByDriverIdWindowKey driverId metricWindow
+
+safeIncrBy :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> Integer -> Id DP.Person -> Seconds -> m ()
+safeIncrBy key value driverId timeDiffFromUtc = do
+  _ <- getCoinsByDriverId driverId timeDiffFromUtc
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter key value
+
+mkMetroRideCountByDriverIdKey :: Id DP.Person -> DCT.MetroRideType -> Text
+mkMetroRideCountByDriverIdKey driverId metroRideType = "DriverMetroRideCount:DriverId:" <> driverId.getId <> ":MetroRideType:" <> show metroRideType
+
+getMetroRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> DCT.MetroRideType -> m (Maybe Int)
+getMetroRideCountByDriverIdKey driverId metroRideType = Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.get (mkMetroRideCountByDriverIdKey driverId metroRideType)
+
+setMetroRideCountByDriverIdKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> DCT.MetroRideType -> Int -> Int -> m ()
+setMetroRideCountByDriverIdKey driverId metroRideType expirationPeriod count = do
+  void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkMetroRideCountByDriverIdKey driverId metroRideType) (fromIntegral count)
+  Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.expire (mkMetroRideCountByDriverIdKey driverId metroRideType) expirationPeriod
+
+incrementMetroRideCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> DCT.MetroRideType -> Int -> Int -> m ()
+incrementMetroRideCount driverId metroRideType expirationPeriod incrementValue = do
+  metroRideCountKeyExists <- getMetroRideCountByDriverIdKey driverId metroRideType
+  case metroRideCountKeyExists of
+    Just _ -> void $ Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.incrby Hedis.StrictCounter (mkMetroRideCountByDriverIdKey driverId metroRideType) (fromIntegral incrementValue)
+    Nothing -> setMetroRideCountByDriverIdKey driverId metroRideType expirationPeriod incrementValue
+
+-- | UTC instant used to decide whether a ride falls inside a coin-config timeBound.
+rideTimeBoundReferenceUtc :: DR.Ride -> UTCTime
+rideTimeBoundReferenceUtc ride = fromMaybe ride.createdAt ride.tripStartTime
+
+-- | When active DriverIncentiveCohortRidesCompleted configs have real timebounds and
+-- the ride start falls inside a peak, increment peak-scoped valid-ride-count keys.
+-- Day-wide DriverValidRideCount is still updated by incrementValidRideCount (unchanged).
+incrementValidRideCountForTimeBoundCohort ::
+  EventFlow m r =>
+  Id DP.Person ->
+  Id DM.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  DTV.VehicleCategory ->
+  DCT.TripCategoryType ->
+  Int ->
+  Seconds ->
+  UTCTime ->
+  m ()
+incrementValidRideCountForTimeBoundCohort driverId merchantId merchantOpCityId vehCategory tripCategoryType expirationPeriod timeDiffFromUtc timeBoundReferenceUtc = do
+  configs <- getConfig (CoinsConfigDimensions {merchantOptCityId = merchantOpCityId.getId, merchantId = Just merchantId.getId, active = Just True, vehicleCategory = Just vehCategory, eventFunction = Nothing, serviceTierType = Nothing, eventName = Nothing, tripCategoryType = Nothing, configId = Nothing}) (Just (SQCC.getActiveCoinConfigs merchantId merchantOpCityId vehCategory))
+  let cohortTimeBoundConfigs =
+        filter
+          ( \cc ->
+              cc.eventName == "EndRide"
+                && isDriverIncentiveCohortRidesCompletedFunction cc.eventFunction
+                && hasNonUnboundedTimeBound cc
+          )
+          configs
+  unless (null cohortTimeBoundConfigs) $ do
+    let localTime = addUTCTime (secondsToNominalDiffTime timeDiffFromUtc) timeBoundReferenceUtc
+        incentiveTimeBounds =
+          nub $
+            mapMaybe
+              ( \cc -> case cc.timeBounds of
+                  Just tb | tb /= TB.Unbounded -> Just tb
+                  _ -> Nothing
+              )
+              cohortTimeBoundConfigs
+        windows = IncentiveMetrics.matchingTimeBoundWindows localTime incentiveTimeBounds
+    logDebug $
+      "Timebound cohort ride-count increment - driverId: "
+        <> driverId.getId
+        <> ", tripCategoryType: "
+        <> show tripCategoryType
+        <> ", timeBoundReferenceUtc: "
+        <> show timeBoundReferenceUtc
+        <> ", localTime: "
+        <> show localTime
+        <> ", cohortTimeBoundEventFunctions: "
+        <> show (map (.eventFunction) cohortTimeBoundConfigs)
+        <> ", matchingWindows: "
+        <> show windows
+    forM_ windows $ \windowKey ->
+      case tripCategoryType of
+        DCT.DynamicOfferTrip -> incrementValidRideCountInWindow driverId windowKey expirationPeriod 1
+        DCT.OTPRideTrip -> incrementOTPValidRideCountInWindow driverId windowKey expirationPeriod 1
