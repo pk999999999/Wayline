@@ -1,0 +1,111 @@
+imports:
+  Booking: Domain.Types.Booking
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Price: Kernel.Types.Common
+
+
+BookingUpdateRequest:
+  tableName: booking_update_request
+  types:
+    BookingUpdateRequestStatus:
+      enum: "SOFT,CONFIRM"
+      derive: "HttpInstance"
+    BookingUpdateRequestBppStatus:
+      enum: "DRIVER_ACCEPTED,DRIVER_REJECTED,DRIVER_UNANSWERED,NOT_POSSIBLE"
+      derive: "HttpInstance"
+    BookingUpdateRequestChangeType:
+      enum: "DESTINATION,STOPS,AC_UPGRADE"
+      derive: "HttpInstance"
+    ErrorObj:
+      errorCode: Text
+      errorMessage: Text
+
+  beamInstance: MakeTableInstancesWithTModifier []
+
+  fields:
+    id: Id BookingUpdateRequest
+    bookingId: Id Booking
+    status: BookingUpdateRequestStatus
+    travelledDistance: Maybe HighPrecMeters
+    estimatedDistance : Maybe HighPrecMeters
+    estimatedFare : Maybe HighPrecMoney
+    discountAmount : Maybe HighPrecMoney
+    totalDistance : Maybe HighPrecMeters
+    currentPointLat : Maybe Double
+    currentPointLon : Maybe Double
+    oldEstimatedFare : HighPrecMoney
+    oldEstimatedDistance : Maybe HighPrecMeters
+    errorObj : Maybe ErrorObj
+    bppStatus : Maybe BookingUpdateRequestBppStatus
+    validTill : Maybe UTCTime
+    changeType : Maybe BookingUpdateRequestChangeType
+    acUpgradeCharge : Maybe HighPrecMoney # an AC upgrade's fee, from the provider's fare preview
+    distanceUnit : DistanceUnit
+    createdAt: UTCTime
+    updatedAt: UTCTime
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+
+  beamType:
+    distanceUnit: Maybe DistanceUnit
+
+  beamFields:
+    errorObj:
+      errorCode: Maybe Text
+      errorMessage: Maybe Text
+
+  fromTType:
+    distanceUnit: Kernel.Prelude.fromMaybe Kernel.Types.Common.Meter|I
+    errorObj: Domain.Types.BookingUpdateRequest.ErrorObj <$> errorCode <*> errorMessage|E
+
+  toTType:
+    distanceUnit: Kernel.Prelude.Just|I
+    errorCode: (Domain.Types.BookingUpdateRequest.errorCode <$> errorObj)|E
+    errorMessage: (Domain.Types.BookingUpdateRequest.errorMessage <$> errorObj)|E
+
+
+  sqlType:
+    acUpgradeCharge: numeric(30,2) # numeric
+
+  constraints:
+    id: PrimaryKey
+    bookingId: SecondaryKey
+
+  queries:
+    findById:
+      kvFunction: findOneWithKV
+      where:
+        and: [id]
+    findAllByBookingId:
+      kvFunction: findAllWithKV
+      where:
+        and: [bookingId]
+    updateMultipleById:
+      kvFunction: updateOneWithKV
+      params: [travelledDistance, estimatedDistance, estimatedFare, discountAmount, totalDistance, currentPointLat, currentPointLon, updatedAt]
+      where: id
+    updateStatusById:
+      kvFunction: updateOneWithKV
+      params: [status, updatedAt]
+      where: id
+    updateErrorObjById:
+      kvFunction: updateOneWithKV
+      params: [errorObj, updatedAt]
+      where: id
+    updateBppStatusById:
+      kvFunction: updateOneWithKV
+      params: [bppStatus, updatedAt]
+      where: id
+    updateValidTillById:
+      kvFunction: updateOneWithKV
+      params: [validTill, updatedAt]
+      where: id
+    updateAcUpgradeChargeById:
+      kvFunction: updateOneWithKV
+      params: [acUpgradeCharge, updatedAt]
+      where: id
+    updateDiscountAmountById:
+      kvFunction: updateOneWithKV
+      params: [discountAmount, updatedAt]
+      where: id

@@ -1,0 +1,216 @@
+imports:
+  EncryptedField: Kernel.External.Encryption
+  AsEncrypted: Kernel.External.Encryption
+  OperatorConfig: Domain.Types.Extra.IntegratedBPPConfig
+  Value: Data.Aeson
+  Base64: Kernel.Types.Base64
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  BaseUrl: Servant.Client.Core
+  showBaseUrl: Kernel.Prelude
+  parseBaseUrl: Kernel.Prelude
+  VehicleCategory: BecknV2.OnDemand.Enums
+  Network: BecknV2.FRFS.Enums
+  BecknProtocol: Domain.Types
+  EBIXConfig: Domain.Types.Extra.IntegratedBPPConfig
+  DIRECTConfig: Domain.Types.Extra.IntegratedBPPConfig
+  CMRLConfig: Domain.Types.Extra.IntegratedBPPConfig
+  CMRLV2Config: Domain.Types.Extra.IntegratedBPPConfig
+  ONDCBecknConfig: Domain.Types.Extra.IntegratedBPPConfig
+  CRISConfig: Domain.Types.Extra.IntegratedBPPConfig
+  KMRLConfig: Domain.Types.Extra.IntegratedBPPConfig
+
+BecknConfig:
+  tableName: beckn_config
+
+  fields:
+    id: Id BecknConfig
+    domain: Text
+    subscriberId: Text
+    subscriberUrl: BaseUrl
+    gatewayUrl: BaseUrl
+    registryUrl: BaseUrl
+    uniqueKeyId: Text
+    settlementType: Maybe Text
+    paymentParamsJson: Maybe Text
+    vehicleCategory: VehicleCategory|NoRelation
+    collectedBy: Network
+    staticTermsUrl: Maybe BaseUrl
+    buyerFinderFee: Maybe Text # Becomes Redundant
+    settlementWindow: Maybe Text
+    searchTTLSec: Maybe Int
+    selectTTLSec: Maybe Int
+    initTTLSec: Maybe Int
+    confirmTTLSec: Maybe Int
+    confirmBufferTTLSec: Maybe Int
+    bapIFSC: Maybe Text
+    statusTTLSec: Maybe Int
+    trackTTLSec: Maybe Int
+    ratingTTLSec: Maybe Int
+    cancelTTLSec: Maybe Int
+    networkId: Maybe Text
+    becknProtocol: Maybe BecknProtocol
+
+  derives: "Generic,Show,FromJSON,ToJSON"
+
+  default:
+    vehicleCategory: "'CAB'"
+    collectedBy: "'BPP'"
+    becknProtocol: "'Beckn_V2'"
+
+  queries:
+    findByMerchantIdAndDomain:
+      kvFunction: findAllWithKV
+      where:
+        and: [merchantId, domain]
+    findByMerchantIdDomainAndBecknProtocol:
+      kvFunction: findOneWithKV
+      where:
+        and: [merchantId, domain, becknProtocol]
+    findByMerchantId:
+      kvFunction: findAllWithKV
+      where:
+        and: [merchantId]
+    findById:
+      kvFunction: findOneWithKV
+      where: id
+    findByMerchantIdDomainandMerchantOperatingCityId:
+      kvFunction: findAllWithKV
+      where:
+        and: [merchantId, domain, merchantOperatingCityId]
+    findAllByMerchantOperatingCityId:
+      kvFunction: findAllWithKV
+      where: merchantOperatingCityId
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
+
+  beamType:
+    subscriberUrl: Text
+    gatewayUrl: Text
+    registryUrl: Text
+    staticTermsUrl: Maybe Text
+    verifiedBy: Maybe Network
+
+  toTType:
+    subscriberUrl: showBaseUrl|I
+    gatewayUrl: showBaseUrl|I
+    registryUrl: showBaseUrl|I
+    staticTermsUrl: (Kernel.Prelude.fmap showBaseUrl)|I
+
+  fromTType:
+    subscriberUrl: parseBaseUrl|MI
+    gatewayUrl: parseBaseUrl|IM
+    registryUrl: parseBaseUrl|MI
+    staticTermsUrl: (Kernel.Prelude.maybe (return Kernel.Prelude.Nothing) (Kernel.Prelude.fmap Kernel.Prelude.Just . parseBaseUrl))|MI
+
+IntegratedBPPConfig:
+  tableName: integrated_bpp_config
+  derives: "Generic,Show,ToJSON,FromJSON"
+
+  fields:
+    id: Id IntegratedBPPConfig
+    agencyKey: Text
+    feedKey: Text
+    domain: Text
+    providerConfig: ProviderConfig
+    merchantOperatingCityId: Id MerchantOperatingCity
+    merchantId: Id Merchant
+    vehicleCategory: VehicleCategory|NoRelation
+    platformType: PlatformType
+    providerName: Maybe Text
+    isTicketValidOnMultipleRoutes: Maybe Bool
+    passOverrideApplicable: Maybe Bool
+    autoEnforceFRFSPass: Maybe Bool
+    sortQuotesByRouteServiceTiers: Maybe Bool
+    operatorConfig: Maybe OperatorConfig
+    ondcRegistryPublicKey: Maybe Text
+    ondcEncryptionPrivateKey: Maybe (EncryptedField 'AsEncrypted Text)
+    signingPrivateKey: Maybe (EncryptedField 'AsEncrypted Text)
+    paymentGatewayReferenceId: Maybe Text
+    passTicketOverlapWarningTime: Maybe Int
+
+  beamFields:
+    providerConfig:
+      configJSON: Data.Aeson.Value
+
+  beamType:
+    operatorConfig: Maybe Value
+    # Encrypted Text has no HasSqlValueSyntax/Ord instance, which the KV layer
+    # requires on every column, so the column stays text and is wrapped/unwrapped
+    # in fromTType/toTType (same shape as driver-app's DriverOnboarding.accessToken).
+    ondcEncryptionPrivateKey: Maybe Text
+    signingPrivateKey: Maybe Text
+
+  default:
+    isTicketValidOnMultipleRoutes: "true"
+    passOverrideApplicable: "false"
+    sortQuotesByRouteServiceTiers: "false"
+    vehicleCategory: "'BUS'"
+    platformType: "'APPLICATION'"
+    feedKey: "'UNKNOWN'"
+    agencyKey: "'UNKNOWN'"
+    autoEnforceFRFSPass: "true"
+
+  types:
+    PlatformType:
+      enum: "MULTIMODAL, PARTNERORG, APPLICATION, CORPORATE" # CORPORATE: a closed feed (a company's shuttle routes), served to its members, never in the public listings
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+    ProviderConfig:
+      enum: "EBIX EBIXConfig, DIRECT DIRECTConfig, CMRL CMRLConfig, CMRLV2 CMRLV2Config, ONDC ONDCBecknConfig, CRIS CRISConfig, KMRL KMRLConfig"
+      derive': "Generic, FromJSON, ToJSON, Show"
+
+  domainInstance:
+    - Custom Kernel.Utils.TH.mkFromHttpInstanceForEnum <PlatformType>
+    - Custom Kernel.Utils.TH.mkToHttpInstanceForEnum <PlatformType>
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <PlatformType>
+
+  fromTType:
+    providerConfig: Storage.Queries.Transformers.IntegratedBPPConfig.getProviderConfig configJSON|EM
+    operatorConfig: Kernel.Utils.JSON.valueToMaybe =<< operatorConfig|E
+    ondcEncryptionPrivateKey: Encrypted <$> ondcEncryptionPrivateKey|E
+    signingPrivateKey: Encrypted <$> signingPrivateKey|E
+
+
+  toTType:
+    configJSON: Storage.Queries.Transformers.IntegratedBPPConfig.getProviderConfigJson providerConfig|E
+    operatorConfig: Data.Aeson.toJSON <$> operatorConfig|E
+    ondcEncryptionPrivateKey: ondcEncryptionPrivateKey <&> unEncrypted|E
+    signingPrivateKey: signingPrivateKey <&> unEncrypted|E
+
+  sqlType:
+    configJSON: json
+    platformType: text
+    operatorConfig: jsonb
+    ondcEncryptionPrivateKey: text
+    signingPrivateKey: text
+
+  constraints:
+    id: PrimaryKey
+    agencyKey: SecondaryKey
+
+  extraIndexes:
+    - columns: [agencyKey]
+      unique: false
+    - columns: [feedKey]
+      unique: false
+
+  extraOperations:
+    - EXTRA_DOMAIN_TYPE_FILE
+    - EXTRA_QUERY_FILE
+    - GENERATE_INDEXES
+
+
+  queries:
+    findById:
+      kvFunction: findOneWithKV
+      where: id
+    findByAgencyId:
+      kvFunction: findOneWithKV
+      where:
+        and: [agencyKey]
+    findByAgencyKeyAndPlatformType:
+      kvFunction: findOneWithKV
+      where:
+        and: [agencyKey, platformType]
+

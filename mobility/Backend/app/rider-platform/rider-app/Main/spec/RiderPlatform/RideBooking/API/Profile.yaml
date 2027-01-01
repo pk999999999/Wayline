@@ -1,0 +1,31 @@
+imports:
+  Person: Domain.Types.Person
+  ProfileRes: Domain.Action.UI.Profile
+  UpdateProfileReq: Domain.Action.UI.Profile
+
+importPackageOverrides:
+  Domain.Types.Person: "rider-app"
+  Domain.Action.UI.Profile: "rider-app"
+
+module: Profile
+
+apis:
+  - GET: # CustomerGetProfileAPI
+      endpoint: /detail/{customerId}
+      auth: ApiAuthV2
+      params:
+        customerId: Id Person
+      response:
+        type: ProfileRes
+  - POST:  # CustomerUpdateProfileAPI
+      endpoint:  /update/{customerId}
+      auditRequestBody: false
+      auth: ApiAuthV2
+      params:
+        customerId: Id Person
+      request:
+        type: UpdateProfileReq
+      response:
+        type: APISuccess
+
+types: {}

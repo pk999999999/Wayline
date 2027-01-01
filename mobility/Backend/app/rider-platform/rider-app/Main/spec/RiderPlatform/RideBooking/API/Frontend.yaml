@@ -1,0 +1,35 @@
+imports:
+  Person: Domain.Types.Person
+  GetPersonFlowStatusRes: Domain.Action.UI.Frontend
+  NotifyEventReq: Domain.Action.UI.Frontend
+  NotifyEventResp: Domain.Action.UI.Frontend
+
+importPackageOverrides:
+  Domain.Types.Person: "rider-app"
+  Domain.Action.UI.Frontend: "rider-app"
+
+module: Frontend
+
+apis:
+  - GET: # PersonFlowStatusAPI
+      endpoint: /flowStatus/{customerId}
+      auth: ApiAuthV2
+      params:
+        customerId: Id Person
+      query:
+        - isPolling: Bool
+        - checkForActiveBooking: Bool
+      response:
+        type: GetPersonFlowStatusRes
+  - POST:  # NotifyEventAPI
+      endpoint:  /notifyEvent/{customerId}
+      auditRequestBody: false
+      auth: ApiAuthV2
+      params:
+        customerId: Id Person
+      request:
+        type: NotifyEventReq
+      response:
+        type: NotifyEventResp
+
+types: {}
