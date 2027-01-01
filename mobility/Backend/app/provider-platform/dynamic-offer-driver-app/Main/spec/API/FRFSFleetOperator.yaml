@@ -1,0 +1,298 @@
+imports:
+  Text: Data.Text
+  LatLong: Kernel.External.Maps.Types
+  City: Kernel.Types.Beckn.Context
+  VehicleCategory: BecknV2.FRFS.Enums
+  ServiceTierType: BecknV2.FRFS.Enums
+  TimeBound: Kernel.Types.TimeBound
+  FleetOperatorTripAction: Domain.Types.FleetOperatorTripAction
+  FleetOperatorIncidentType: Domain.Types.FleetOperatorIncidentType
+  APISuccess: Kernel.Types.APISuccess
+  # Shared with bms-backend's own request shape -- see Lib.BmsBackend.Types'
+  # doc comment on why this is imported rather than redeclared here.
+  InspectionChecklistItem: Lib.BmsBackend.Types
+
+module: FRFSFleetOperator
+
+types:
+  FRFSStationAPI:
+    # GTFS-sourced station data, not product/ops-authored copy -- every text field here is "!Text"
+    # per the 2026-11-30 translation-keys rollout, same category as the policy's own name/code examples.
+    name: "Maybe !Text"
+    code: "!Text"
+    routeCodes: "Maybe [!Text]"
+    lat: Maybe Double
+    lon: Maybe Double
+    timeTakenToTravelUpcomingStop: Maybe Seconds
+    address: "Maybe !Text"
+    stationType: "Maybe !Text"
+    color: "Maybe !Text"
+    distance: Maybe Meters
+    sequenceNum: Maybe Int
+    towards: "Maybe !Text"
+    integratedBppConfigId: "!Text"
+    parentStopCode: "Maybe !Text"
+    derive: "Show"
+
+  FRFSRouteAPI:
+    code: "!Text"
+    shortName: "!Text"
+    longName: "!Text"
+    startPoint: LatLong
+    endPoint: LatLong
+    totalStops: Maybe Int
+    stops: Maybe [FRFSStationAPI]
+    waypoints: Maybe [LatLong]
+    timeBounds: Maybe TimeBound
+    integratedBppConfigId: "!Text"
+    derive: "Show"
+
+  OperatorTripInfo:
+    tripNumber: Int
+    routeId: "!Text"
+    routeNumber: "!Text"
+    routeName: "!Text"
+    isActiveTrip: Bool
+    dutyDate: "Maybe !Text"
+    startTime: "Maybe !Text"
+    endTime: "Maybe !Text"
+    derive: "Show"
+
+  FleetOperatorTripActionReq:
+    action: FleetOperatorTripAction
+    gimsConductorId: Maybe Text
+    gimsDriverId: Maybe Text
+    vehicleNumber: Maybe Text
+    # Driver's GPS at the start/end tap. Optional so older clients / GPS-off devices still work:
+    # the backend geofence fails open (logs + allows) when it's absent.
+    location: Maybe LatLong
+    derive: "Show"
+
+  FleetOperatorTripActionResp:
+    currentTripNumber: Int
+    hasUpcomingTrips: Bool
+    derive: "Show"
+
+  FleetOperatorCurrentOperationReq:
+    gimsConductorId: Maybe Text
+    gimsDriverId: Maybe Text
+    vehicleNumber: Maybe Text
+    derive: "Show"
+
+  FleetOperatorIncidentReq:
+    incidentType: FleetOperatorIncidentType
+    description: Maybe Text
+    gimsConductorId: Maybe Text
+    gimsDriverId: Maybe Text
+    vehicleNumber: Maybe Text
+    location: Maybe LatLong
+    # Client-supplied so a retry folds in bms, whose /events does not fold on its own.
+    idempotencyKey: Maybe Text
+    derive: "Show"
+
+  SubmitVehicleInspectionReq:
+    checklistItems: "[InspectionChecklistItem]"
+    overallNote: Maybe Text
+    gimsConductorId: Maybe Text
+    gimsDriverId: Maybe Text
+    vehicleNumber: Maybe Text
+    idempotencyKey: Maybe Text
+    derive: "Show"
+
+  AttendanceMarkReq:
+    gimsConductorId: Maybe Text
+    gimsDriverId: Maybe Text
+    # Client's claimed duty -- validated server-side against GIMS's own current-operation
+    # answer for this anchor, never trusted outright. dutyDate is NOT a client field at
+    # all: it's resolved from GIMS's waybill record once the match is confirmed.
+    waybillNo: Text
+    idempotencyKey: Maybe Text
+    derive: "Show"
+
+  AttendanceMarkResp:
+    dutyDate: "!Text"
+    derive: "Show"
+
+  AttendanceHistoryReq:
+    # No identity fields -- the caller is always resolved server-side from the authenticated
+    # session, same posture as FRFSActiveManifestReq. limit is a harmless client hint (how many
+    # recent marks to return); the server still applies its own cap regardless.
+    limit: Maybe Int
+    derive: "Show"
+
+  AttendanceHistoryItem:
+    # waybillNo matters as much as dutyDate: one person can hold multiple waybills the same duty
+    # day, so "already marked" has to be checked per-waybill, not per-day.
+    dutyDate: "!Text"
+    waybillNo: "!Text"
+    markedAt: UTCTime
+    derive: "Show"
+
+  AttendanceHistoryResp:
+    records: "[AttendanceHistoryItem]"
+    derive: "Show"
+
+  SubmitVehicleInspectionResp:
+    id: "!Text"
+    hasIssues: Bool
+    derive: "Show"
+
+  FleetOperatorCurrentOperationResp:
+    waybillNo: "!Text"
+    vehicleNumber: "!Text"
+    gtfsId: "!Text"
+    gimsConductorId: "Maybe !Text"
+    gimsDriverId: "Maybe !Text"
+    history: "[OperatorTripInfo]"
+    current: Maybe OperatorTripInfo
+    upcoming: "[OperatorTripInfo]"
+    derive: "Show"
+
+  PassengerInfo:
+    personId: "!Text"
+    name: "!Text"
+    phone: "!Text"
+    bookingId: "!Text"
+    checkedIn: Bool
+    quantity: Maybe Int
+    derive: "Show"
+
+  PassengerStopManifest:
+    stopCode: "!Text"
+    stopName: "Maybe !Text"
+    boardingPassengers: "[PassengerInfo]"
+    alightingPassengers: "[PassengerInfo]"
+    derive: "Show"
+
+  FRFSTripPassengerManifestResp:
+    manifest: "[PassengerStopManifest]"
+    derive: "Show"
+
+  FRFSActiveManifestReq:
+    # Client's last-known trip/route -- used as the fallback when GIMS resolution fails (or the
+    # caller's own GIMS identity can't be resolved), so a GIMS blip degrades to stale-but-working
+    # instead of losing the passenger list entirely. No GIMS identity fields here -- the driver
+    # calling this is always resolved server-side from the authenticated session.
+    tripId: Maybe Text
+    routeId: Maybe Text
+    derive: "Show"
+
+  FRFSActiveManifestResp:
+    # Both Maybe: no active trip (between trips), and GIMS resolution failed with no client fallback
+    # supplied, both resolve to Nothing rather than an error.
+    tripId: "Maybe !Text"
+    routeId: "Maybe !Text"
+    manifest: "[PassengerStopManifest]"
+    derive: "Show"
+
+  FleetBusStopETA:
+    stopCode: "!Text"
+    stopName: "Maybe !Text"
+    arrivalTime: UTCTime
+    arrivalTimeUnix: Int
+    etaSeconds: Maybe Int
+    derive: "Show"
+
+  FleetBusTripSchedule:
+    eta: "[FleetBusStopETA]"
+    vehicleNo: "!Text"
+    serviceTier: ServiceTierType
+    tripNumber: Maybe Int
+    waybillNo: "Maybe !Text"
+    isActiveTrip: Maybe Bool
+    derive: "Show"
+
+  BusTripScheduleResp:
+    schedules: "[FleetBusTripSchedule]"
+    derive: "Show"
+
+apis:
+  - GET:
+      endpoint: /v2/frfs/route/{routeCode}
+      auth: TokenAuth PROVIDER_TYPE
+      mandatoryQuery:
+        city: City
+        vehicleType: VehicleCategory
+      query:
+        platformType: Text
+        integratedBppConfigId: Text
+      params:
+        routeCode: Text
+      response:
+        type: FRFSRouteAPI
+
+  - GET:
+      endpoint: /v2/frfs/trip/{tripId}/route/{routeId}/manifest
+      auth: TokenAuth PROVIDER_TYPE
+      params:
+        tripId: Text
+        routeId: Text
+      response:
+        type: FRFSTripPassengerManifestResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/tripAction
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: FleetOperatorTripActionReq
+      response:
+        type: FleetOperatorTripActionResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/currentOperation
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: FleetOperatorCurrentOperationReq
+      response:
+        type: FleetOperatorCurrentOperationResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/activeManifest
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: FRFSActiveManifestReq
+      response:
+        type: FRFSActiveManifestResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/reportIncident
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: FleetOperatorIncidentReq
+      response:
+        type: APISuccess
+
+  - POST:
+      endpoint: /frfs/fleetOperator/submitInspection
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: SubmitVehicleInspectionReq
+      response:
+        type: SubmitVehicleInspectionResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/markAttendance
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: AttendanceMarkReq
+      response:
+        type: AttendanceMarkResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/attendanceHistory
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: AttendanceHistoryReq
+      response:
+        type: AttendanceHistoryResp
+
+  - GET:
+      endpoint: /v2/frfs/busTripSchedule/{routeId}
+      auth: TokenAuth PROVIDER_TYPE
+      params:
+        routeId: Text
+      mandatoryQuery:
+        waybillNo: Text
+        tripNumber: Int
+      response:
+        type: BusTripScheduleResp
