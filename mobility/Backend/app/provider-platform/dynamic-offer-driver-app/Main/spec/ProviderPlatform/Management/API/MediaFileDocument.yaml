@@ -1,0 +1,64 @@
+imports:
+  FileType: AWS.S3
+  File: Dashboard.Common
+
+module: MediaFileDocument
+# requestorId applied for each api by default
+# for overwrite helperApiExtra/helperApi can be specified for each api separately
+default:
+  helperApiExtra:
+    mandatoryQuery:
+      - requestorId: Text
+
+apis:
+  - POST:
+      endpoint: /uploadLink
+      auth: ApiAuthV2
+      request:
+        type: UploadMediaFileDocumentReq
+      response:
+        type: MediaFileDocumentResp
+  - POST:
+      endpoint: /confirm
+      auth: ApiAuthV2
+      request:
+        type: MediaFileDocumentReq
+      response:
+        type: APISuccess
+  # Delete a MediaFile (removes the S3 object and the row).
+  - POST:
+      endpoint: /delete
+      auth: ApiAuthV2
+      request:
+        type: MediaFileDocumentReq
+      response:
+        type: APISuccess
+  # Resolve a MediaFile id to a presigned download URL.
+  - GET:
+      endpoint: /downloadLink
+      auth: ApiAuthV2
+      mandatoryQuery:
+        - fileId: Text
+      response:
+        type: MediaFileDocumentResp
+
+types:
+  UploadMediaFileDocumentReq:
+    - fileType: FileType
+    - reqContentType: Text
+    - derive: "'HideSecrets"
+  MediaFileDocumentResp:
+    - mediaFileLink: Maybe Text
+    - mediaFileDocumentId: Id File
+    - mediaFileDocumentStatus: MediaFileDocumentStatus
+  MediaFileDocumentTResp:
+    - mediaFileDocumentId: Id File
+    - mediaFileDocumentStatus: MediaFileDocumentStatus
+  MediaFileDocumentReq:
+    - mediaFileDocumentId: Id File
+    - derive: "'HideSecrets"
+  MediaFileDocumentStatus:
+    - enum: "PENDING, DELETED, FAILED, CONFIRMED, COMPLETED"
+
+extraOperations:
+  - EXTRA_API_TYPES_FILE
