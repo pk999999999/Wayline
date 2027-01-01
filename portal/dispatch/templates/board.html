@@ -1,0 +1,66 @@
+{% extends "base.html" %}{% block content %}
+{% if member.dispatcher or member.vehicle %}
+<section class="mast">
+<small>{{member.workspace.name}}</small>
+<h1>{% if member.dispatcher %}Dispatch board{% else %}Driver trips{% endif %}<span>.</span></h1>
+<div class="metrics">
+{% if member.dispatcher %}<a href="/?state=requested"><strong>{{counts.waiting}}</strong> Waiting</a>{% endif %}
+<div><strong>{{counts.active}}</strong> Active</div><div><strong>{{counts.total}}</strong> Total trips</div></div>
+</section>
+{% endif %}
+{% if member.vehicle %}
+<section class="panel availability">
+{% if current %}
+<div><small>ACTIVE RIDE</small><h2>{{current.pickup}} → {{current.destination}}</h2></div>
+<a class="link" href="{% url 'detail' current.pk %}">Open current trip ↗</a>
+{% elif member.service_class %}
+<div><small>{{member.service_class}} · {{member.plate}}</small><h2>Automatic dispatch</h2>
+<p>Go online to share your position and accept the next matching ride within 5 km. Keep this screen open.</p></div>
+<form id="availability" action="/driver/availability/" method="post">{% csrf_token %}
+<button type="button" data-online="{{online|yesno:'yes,no'}}">{% if online %}Go offline{% else %}Go online{% endif %}</button>
+<p role="status" aria-live="polite"></p></form>
+{% else %}<p>Ask dispatch to set your service class to enable automatic matching.</p>{% endif %}
+</section>
+{% endif %}
+<div class="layout {% if not member.dispatcher and not member.vehicle %}rider{% endif %}">
+{% if not member.vehicle %}
+<aside>
+<small>{{member.workspace.name}}</small><h2>Where to?</h2>
+<form action="/trips/" method="post">{% csrf_token %}{{form.key}}{{form.key.errors}}{{form.non_field_errors}}
+<datalist id="stops">{% for name in stops %}<option value="{{name}}"></option>{% endfor %}</datalist>
+<div class="route">
+<label for="id_pickup">Pickup</label>{{form.pickup.errors}}
+<input name="pickup" id="id_pickup" list="stops" required minlength="3" maxlength="180" value="{{form.pickup.value|default_if_none:''}}" placeholder="Enter pickup location">
+<button type="button" id="swap" aria-label="Swap pickup and destination">⇅</button>
+<label for="id_destination">Destination</label>{{form.destination.errors}}
+<input name="destination" id="id_destination" list="stops" required minlength="3" maxlength="180" value="{{form.destination.value|default_if_none:''}}" placeholder="Enter destination"></div>
+<button class="primary" name="review">Review ride <b>→</b></button></form>
+{% if member.dispatcher %}<form method="post" action="/invites/">{% csrf_token %}<button class="quiet full">Invite a rider</button></form>{% endif %}
+</aside>
+{% endif %}
+{% if not member.dispatcher and not member.vehicle %}<div class="scenic"></div>{% endif %}
+<section class="panel activity">
+<div class="panelhead"><h2>Trip activity</h2>
+<form method="get"><label class="sr" for="filter">Trip status</label><select id="filter" name="state"><option value="">All statuses</option>
+{% for value,label in states %}<option value="{{value}}" {% if selected == value %}selected{% endif %}>{{label}}</option>{% endfor %}</select>
+<button class="quiet">Filter</button></form></div>
+{% for trip in page %}
+<article class="trip">
+<div class="meta"><span class="status {{trip.state}}">{{trip.get_state_display}}</span><time>{{trip.created|date:"d M · H:i"}} IST</time></div>
+<h3><a href="{% url 'detail' trip.pk %}">{{trip.pickup}} <em>→</em> {{trip.destination}}</a></h3>
+<p>{% if trip.category %}{{trip.category}} · ₹{{trip.rupees}} · {% endif %}Requested by {{trip.rider.username}}{% if trip.driver %} · {{trip.driver}} {{trip.vehicle}}{% endif %}</p>
+<div class="actions">
+{% if trip.state == "requested" and member.dispatcher %}
+<form method="post" action="/trips/{{trip.pk}}/state/">{% csrf_token %}
+<select name="operator" required aria-label="Registered driver"><option value="">Select driver</option>
+{% for driver in drivers %}{% if not trip.category or not driver.service_class or driver.service_class == trip.category %}<option value="{{driver.pk}}">{{driver.user.username}} · {{driver.vehicle}} · {{driver.plate}}</option>{% endif %}{% endfor %}</select>
+<button name="state" value="assigned">Assign driver</button></form>
+{% endif %}
+<a class="link" href="{% url 'detail' trip.pk %}">Trip details ↗</a>
+{% if trip.rider_id == user.id and not member.vehicle %}<button type="button" class="quiet repeat" data-pickup="{{trip.pickup}}" data-destination="{{trip.destination}}">Book again</button>{% endif %}
+</div></article>
+{% empty %}<div class="empty"><h3>No trips here yet</h3><p>{% if selected %}Choose another status to see more trips.{% else %}Your trips will appear here.{% endif %}</p></div>{% endfor %}
+{% if page.has_other_pages %}<nav>{% if page.has_previous %}<a href="?state={{selected|urlencode}}&page={{page.previous_page_number}}">Previous</a>{% endif %} Page {{page.number}} of {{page.paginator.num_pages}} {% if page.has_next %}<a href="?state={{selected|urlencode}}&page={{page.next_page_number}}">Next</a>{% endif %}</nav>{% endif %}
+</section></div>{% endblock %}
+
+

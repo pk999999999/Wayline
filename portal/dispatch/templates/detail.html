@@ -1,0 +1,35 @@
+{% extends "base.html" %}{% block content %}
+<a href="/">← Trips</a>
+<div class="layout">
+<article class="panel">
+<div id="snapshot" {% if not member.vehicle and trip.state != 'completed' and trip.state != 'cancelled' %}data-refresh{% endif %}>
+<span class="status {{trip.state}}">{{trip.get_state_display}}</span>
+<h2>{{trip.pickup}} → {{trip.destination}}</h2>
+{% if trip.state == "requested" %}<p>Waiting for a driver. Dispatch can assign this ride manually.</p>{% endif %}
+{% if trip.matched_km != None %}<p>Matched automatically · {{trip.matched_km|floatformat:1}} km from pickup at assignment, straight-line distance.</p>{% endif %}
+{% if trip.category %}<p>{{trip.category}} · ₹{{trip.rupees}} · Pay driver directly</p>{% endif %}
+{% if trip.driver %}<p>Driver · <strong>{{trip.driver}}</strong><br>{{trip.vehicle}}</p>{% endif %}
+{% if trip.pin and trip.rider_id == user.id %}<p>Match the vehicle and plate before sharing your pickup PIN.</p><strong class="pin">{{trip.pin}}</strong>{% endif %}
+{% if trip.located %}<p>Last driver update · {{trip.located|date:"d M H:i:s"}} IST · <a href="https://www.openstreetmap.org/?mlat={{trip.latitude}}&amp;mlon={{trip.longitude}}#map=16/{{trip.latitude}}/{{trip.longitude}}" rel="noreferrer" target="_blank">Open map ↗</a></p>{% endif %}
+{% if trip.rating %}<p>Rider rating · {{trip.rating}} / 5</p>{% endif %}
+<ol>{% for event in events %}<li>{{event.state|title}} · {{event.created|date:"d M H:i:s"}} IST</li>{% endfor %}</ol>
+{% if not member.vehicle and trip.state in 'requested assigned arrived' %}
+<form method="post" action="state/">{% csrf_token %}<button class="quiet" name="state" value="cancelled">Cancel trip</button></form>
+{% endif %}
+{% if trip.state == 'completed' and trip.rider_id == user.id and not trip.rating %}
+<form method="post" action="rate/">{% csrf_token %}<label for="score">Rate your trip</label><select name="rating" id="score">{% for n in '54321' %}<option value="{{n}}">{{n}} / 5</option>{% endfor %}</select> <button>Submit rating</button></form>
+{% endif %}
+</div>
+{% if member.vehicle and active %}
+<form method="post" action="state/">{% csrf_token %}
+{% if trip.state == "assigned" %}<button name="state" value="arrived">At pickup</button>
+{% elif trip.state == "arrived" %}<label for="pin">Rider PIN</label><input id="pin" name="pin" pattern="[0-9]{6}" inputmode="numeric" required> <button name="state" value="underway">Start ride</button>
+{% else %}<button name="state" value="completed">Mark completed</button>{% endif %}
+</form>
+<form id="location" method="post" action="location/">{% csrf_token %}<p>Share your current position with the rider and dispatcher while this page stays open.</p><button class="quiet" type="button">Share location</button><p role="status"></p></form>
+{% elif member.dispatcher and trip.state == 'assigned' and not trip.operator_id %}
+<form action="state/" method="post">{% csrf_token %}<button name="state" value="completed">Mark completed</button></form>
+{% endif %}
+<p role="status" id="sync"></p>
+</article><div class="scenic"></div>
+</div>{% endblock %}

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Wayline · Rides{% endblock %}</title>
+<link rel="stylesheet" href="/style.css?v=4">
+<script src="/assets/trip.js?v=4" defer></script></head>
+<body>
+<header><div class="bar">
+<a class="brand" href="/"><i aria-hidden="true">↗</i>Wayline</a>
+{% if user.is_authenticated %}
+<nav><a href="/">Trips</a>{% if not member.vehicle %}<a href="/network/">Network rides</a>{% endif %}</nav>
+<div class="account"><span>{{ user.username }}</span><form action="/logout/" method="post">{% csrf_token %}<button class="ghost">Sign out</button></form></div>
+{% endif %}</div></header>
+<main>{% block content %}{% endblock %}</main>
+<footer><b>Wayline</b><span>Built on Namma Yatri · <a href="/source/">Application source</a></span></footer>
+</body></html>

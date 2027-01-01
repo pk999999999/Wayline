@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block content %}
+<a href="/">← Back to trips</a>
+<section class="layout">
+<article class="panel"><small>YOUR ROUTE</small><h2>{{form.pickup.value}} → {{form.destination.value}}</h2>
+{% if journey %}<p><strong>{{journey.km|floatformat:1}} km by road · About {{journey.minutes}} min</strong><br>Estimated drive time excludes pickup and traffic delays.</p>{% endif %}
+{% if choices %}<p>{% if metered %}Fares include the base fee and road distance.{% else %}Choose a fixed fare.{% endif %} Prices are valid for 10 minutes. Pay the driver directly.</p>
+{% else %}<p>This route has no published fare. Ask dispatch for the price before starting your ride.</p>{% endif %}
+<form method="post" action="/trips/">{% csrf_token %}
+{% for field in form %}{{field.as_hidden}}{% endfor %}
+{% for fare,token in choices %}<label class="fare"><input type="radio" name="quote" value="{{token}}" required>{{fare.category}} <strong>₹{{fare.rupees}}</strong></label>{% endfor %}
+<button class="primary">Send trip request <b>↗</b></button></form></article><div class="scenic"></div></section>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Wayline{% endblock %}
+{% block content %}
+<section class="welcome">
+<div class="scene"><div><small>WAYLINE MOBILITY</small><h1>Across town<span>.</span><br>On your time<span>.</span></h1></div></div>
+<article><small>ACCOUNT ACCESS</small><h2>Welcome back</h2>
+<p>Sign in to manage your rides.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}
+<button class="primary">Sign in to Wayline <b>→</b></button></form>
+<p class="muted">New here? Open the invitation link from your fleet operator to join.</p></article>
+</section>{% endblock %}
