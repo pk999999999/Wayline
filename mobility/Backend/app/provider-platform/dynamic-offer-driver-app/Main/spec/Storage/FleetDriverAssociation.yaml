@@ -1,0 +1,69 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+  VehicleCategory: Domain.Types.VehicleCategory
+  Lockable: Domain.Types.Lockable
+
+FleetDriverAssociation:
+  tableName: fleet_driver_association
+
+  types:
+    RequestedBy:
+      enum: "Driver,Fleet"
+      derive: "HttpInstance"
+
+  fields:
+    id: Id FleetDriverAssociation
+    driverId: Id Person
+    isActive: Bool
+    fleetOwnerId: Text
+    associatedOn: Maybe UTCTime
+    associatedTill: Maybe UTCTime
+    onboardingVehicleCategory: Maybe VehicleCategory
+    onboardedOperatorId: Maybe (Id Person)
+    requestReason: Maybe Text
+    requestedBy: Maybe RequestedBy
+    consentGiven: Maybe Bool # set when the link is accepted / rejected; Nothing on older rows -> read isActive (FleetDriverAssociationExtra.fleetConsentGiven)
+    enableCashRide: Lockable (Maybe Bool)
+    responseReason: Maybe Text
+    docsVerificationStatusUpdatedAt: Maybe UTCTime # Copy of driver_information's, kept in step by its flag writers; a fleet's driver list without other filters sorts by it.
+    merchantId: Maybe (Id Merchant)
+    merchantOperatingCityId: Maybe (Id MerchantOperatingCity)
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  beamType:
+    enableCashRide: Maybe Bool
+
+  fromTType:
+    enableCashRide: Domain.Types.Lockable.lockable|I
+
+  toTType:
+    enableCashRide: Domain.Types.Lockable.ownValue|I
+
+  constraints:
+    id: PrimaryKey
+    driverId: "!SecondaryKey"
+    fleetOwnerId: "!SecondaryKey"
+
+  queries:
+    deleteByDriverId:
+      kvFunction: deleteWithKV
+      where: driverId
+    deleteByFleetOwnerId:
+      kvFunction: deleteWithKV
+      where: fleetOwnerId
+    deleteById:
+      kvFunction: deleteWithKV
+      where: id
+
+  sqlType:
+    id: text
+    driverId: text
+    fleetOwnerId: text
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
+
+  excludedFields: [merchantOperatingCityId, merchantId, createdAt, updatedAt]
