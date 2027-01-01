@@ -1,0 +1,278 @@
+imports:
+  Customer: Dashboard.Common
+  Summary: Dashboard.Common
+  Ride: Dashboard.Common
+  HighPrecMoney: Kernel.Types.Common
+  PriceAPIEntity: Kernel.Types.Common
+  PersonRes: Dashboard.Common
+  PersonIdsReq: Dashboard.Common
+  PersonMobileNoReq: Dashboard.Common
+  PaymentMode: Domain.Types.PaymentMode
+
+module: Customer
+
+apis:
+  - GET:
+      endpoint: /list
+      auth: ApiAuthV2
+      query:
+        - limit: Int
+        - offset: Int
+        - enabled: Bool
+        - blocked: Bool
+        - phone: Text
+        - countryCode: Text
+        - personId: Id Customer
+      response:
+        type: CustomerListRes
+  - DELETE:
+      endpoint:  /{customerId}/delete
+      auth: ApiAuthV2
+      params:
+        customerId: Id Customer
+      response:
+        type: APISuccess
+  - POST:
+      endpoint:  /{customerId}/block
+      auth: ApiAuthV2
+      params:
+        customerId: Id Customer
+      request:
+        type: BlockCustomerReq
+      response:
+        type: APISuccess
+      helperApi:
+        - POST:
+            endpoint: /{customerId}/block/{dashboardUserName}
+            auth: ApiAuthV2
+            params:
+              customerId: Id Customer
+              dashboardUserName: Text
+            request:
+              type: BlockCustomerReq
+            response:
+              type: APISuccess
+  - POST:
+      endpoint:  /{customerId}/unblock
+      auth: ApiAuthV2
+      params:
+        customerId: Id Customer
+      response:
+        type: APISuccess
+      helperApi:
+        - POST:
+            endpoint: /{customerId}/unblock/{dashboardUserName}
+            auth: ApiAuthV2
+            params:
+              customerId: Id Customer
+              dashboardUserName: Text
+            response:
+              type: APISuccess
+  - GET:
+      endpoint:  /{customerId}/info
+      auth: ApiAuthV2
+      params:
+        customerId: Id Customer
+      response:
+        type: CustomerInfoRes
+  - GET:
+      name: GetCustomerCancellationDuesDetails
+      endpoint:  /{customerId}/getCancellationDuesDetails
+      auth: ApiAuthV2
+      params:
+        customerId: Id Customer
+      response:
+        type: CancellationDuesDetailsRes
+  - POST:
+      endpoint: /{customerId}/updateSafetyCenterBlocking
+      auth: ApiAuthV2
+      params:
+        customerId: Id Customer
+      request:
+        type: UpdateSafetyCenterBlockingReq
+      response:
+        type: APISuccess
+  - POST:
+      endpoint: /personNumbers
+      auth: ApiAuthV2
+      multipart:
+        type: PersonIdsReq
+      response:
+        type: "[PersonRes]"
+  - POST:
+      endpoint: /personId
+      auth: ApiAuthV2
+      multipart:
+        type: PersonMobileNoReq
+      response:
+        type: "[PersonRes]"
+  - POST:
+      endpoint: /{customerId}/updatePaymentMode
+      auth: ApiAuthV2
+      params:
+        customerId: Id Customer
+      request:
+        type: UpdatePaymentModeReq
+      response:
+        type: APISuccess
+  - POST:
+      endpoint: /offersList
+      appServerHandler: custom
+      auth: ApiAuthV2
+      request:
+        type: CustomerOffersListReq
+      response:
+        type: "[CustomerOfferEntity]"
+  - POST:
+      endpoint: /applyOffer
+      auth: ApiAuthV2
+      request:
+        type: ApplyCustomerOfferReq
+      response:
+        type: APISuccess
+  - POST:
+      endpoint: /ensureExists
+      auth: ApiAuthV2
+      request:
+        type: CustomerEnsureExistsReq
+      response:
+        type: APISuccess
+  - POST:
+      endpoint: /bulkApplyOffer
+      auth: ApiAuthV2
+      request:
+        type: BulkApplyCustomerOfferReq
+      response:
+        type: "[BulkApplyCustomerOfferRes]"
+  - GET:
+      endpoint: /{customerId}/loginLimit
+      auth: ApiAuthV2
+      params:
+        customerId: Id Customer
+      response:
+        type: LoginLimitStatusRes
+      migrate:
+        capability: city-operations.login_limit.read
+  - POST:
+      endpoint: /{customerId}/loginLimit/reset
+      auth: ApiAuthV2
+      params:
+        customerId: Id Customer
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.login_limit.write
+types:
+  LoginLimitKind:
+    - enum: "PHONE_LIMIT_1, PHONE_LIMIT_2, OTP_REQUEST_LIMIT, OTP_VERIFY_LIMIT"
+  LoginLimitPeriod:
+    - enum: "PER_SECOND, PER_MINUTE, PER_HOUR, PER_DAY, PER_MONTH, PER_YEAR"
+  LoginLimitInfo:
+    - kind: LoginLimitKind
+    - used: Int
+    - maxAllowed: Int
+    - blocked: Bool
+    - resetsAt: Maybe UTCTime
+    - periodType: LoginLimitPeriod
+    - periodValue: Int
+  LoginLimitStatusRes:
+    - limits: "[LoginLimitInfo]"
+  CustomerListRes:
+    - totalItems: Int # for backward compatibility
+    - summary: Summary
+    - customers: [CustomerListItem]
+  CustomerListItem:
+    - customerId: Id Customer
+    - firstName: "Maybe !Text"
+    - middleName: "Maybe !Text"
+    - lastName: "Maybe !Text"
+    - phoneNo: "Maybe !Text"
+    - countryCode: "Maybe !Text"
+    - enabled: Bool
+    - blocked: Bool
+    - paymentMode: Maybe PaymentMode
+  BlockCustomerReq:
+    - blockedReason: Maybe Text
+    - derive: "'HideSecrets"
+  CustomerInfoRes:
+    - numberOfRides: Int
+    - falseSafetyAlarmCount: Int
+    - safetyCenterDisabledOnDate: Maybe UTCTime
+    - totalSosCount: Int
+    - paymentMode: Maybe PaymentMode
+    # blockedReason is the stored block reason: typed by ops, or an English sentence the code saved that has no key yet
+    - blockedReason: "Maybe !Text"
+    - blockedInfo: [CustomerBlockTransactions]
+    - blockCount: Maybe Int
+  ActionType:
+    - enum: "BLOCK, UNBLOCK"
+  CustomerBlockTransactions:
+    - reasonCode: "Maybe !Text"
+    # blockReason is the stored block reason: typed by ops, or an English sentence the code saved that has no key yet
+    - blockReason: "Maybe !Text"
+    - blockTimeInHours: Maybe Int
+    - reportedAt: UTCTime
+    - blockLiftTime: Maybe UTCTime
+    - blockedBy: "!Text"
+    - requestorId: "Maybe !Text"
+    - actionType: Maybe ActionType
+  CancellationDuesDetailsRes:
+    - cancellationDues: PriceAPIEntity
+    - cancellationDuesPaid: HighPrecMoney
+    - noOfTimesCancellationDuesPaid: Int
+    - waivedOffAmount: HighPrecMoney
+    - noOfTimesWaiveOffUsed: Int
+    - duesBreakup: Maybe [CancellationDueBreakup]
+  CancellationDueBreakup:
+    - rideId: Id Ride
+    - dueAmount: PriceAPIEntity
+    - dueStatus: CancellationDuesPaymentStatus
+  CancellationDuesPaymentStatus:
+    - enum: "PENDING, PAID, WAIVED"
+  UpdateSafetyCenterBlockingReq:
+    - incrementCount: Maybe Bool
+    - resetCount: Maybe Bool
+    - derive: "'HideSecrets"
+  UpdatePaymentModeReq:
+    - recordType: NewType
+    - paymentMode: PaymentMode
+    - derive: "'HideSecrets"
+  CustomerOfferEntity:
+    - offerId: "!Text"
+    - offerCode: "!Text"
+    # offerTitle and offerDescription are translatable text, already in the reader's language when the shared offers list returns them
+    - offerTitle: "Maybe !Text"
+    - offerDescription: "Maybe !Text"
+    - autoApply: Bool
+    - isHidden: Bool
+    - amountSaved: HighPrecMoney
+    - postOfferAmount: HighPrecMoney
+  CustomerOffersListReq:
+    - mobileNumber: Text
+    - mobileCountryCode: Maybe Text
+    - amount: Maybe HighPrecMoney
+    - derive: "'HideSecrets"
+  ApplyCustomerOfferReq:
+    - mobileNumber: Text
+    - mobileCountryCode: Maybe Text
+    - offerCode: Text
+    - validityHours: Int
+    - amount: Maybe HighPrecMoney
+    - derive: "'HideSecrets"
+  CustomerEnsureExistsReq:
+    - mobileNumber: Text
+    - mobileCountryCode: Maybe Text
+    - derive: "'HideSecrets"
+  BulkApplyOfferCustomer:
+    - mobileNumber: Text
+    - mobileCountryCode: Maybe Text
+  BulkApplyCustomerOfferReq:
+    - customers: [BulkApplyOfferCustomer]
+    - offerCode: Text
+    - validityHours: Int
+    - amount: Maybe HighPrecMoney
+    - derive: "'HideSecrets"
+  BulkApplyCustomerOfferRes:
+    - mobileNumber: "!Text"
+    - isSuccess: Bool
+    - errorReason: "Maybe !Text"
