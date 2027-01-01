@@ -1,0 +1,807 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  EmailOTPConfig: Email.Types
+  EmailMagicLinkConfig: Email.Types
+  EmailBusinessVerificationConfig: Email.Types
+  KaptureConfig: IssueManagement.Common
+  ExotelMapping: Domain.Types.Extra.RiderConfig
+  VehicleServiceTierOrderConfig: Domain.Types.Extra.RiderConfig
+  SpecialLocationTierOrderConfig: Domain.Types.Extra.RiderConfig
+  SyncSearchDispatchConfig: Domain.Types.Extra.RiderConfig
+  AppAttestationConfig: AppAttestation.Domain.Types.AppAttestationConfig
+  Value: Data.Aeson
+  NominalDiffTime: Kernel.Prelude
+  Seconds: Kernel.Types.Common
+  CxAgentDetails: IssueManagement.Common
+  GeneralVehicleType: Kernel.External.MultiModal.Interface.Types
+  ServiceTierType : Domain.Types.ServiceTierType
+  RentalsConfig: Domain.Types.RentalsIntercityCache
+  IntercitySearchLocation: Domain.Types.RentalsIntercityCache
+  VehicleVariant: Domain.Types.VehicleVariant
+  Minutes: Kernel.Types.Common
+  TimeOfDay: Data.Time
+  Day: Data.Time
+  JourneyOptionsSortingType: Domain.Types.MultimodalPreferences
+  BaseUrl: Servant.Client.Core
+  showBaseUrl: Kernel.Prelude
+  parseBaseUrl: Kernel.Prelude
+  NotificationCategory: Domain.Types.Extra.RiderPreferences
+
+RiderConfig:
+  types:
+    RingBucketCfg:
+      derive: "Eq"
+      radiusInMeters: Meters
+      vehVariant: VehicleVariant
+      size: Int
+    StudentPassVerifyConfig:
+      derive: "Eq"
+      distanceThresholdMeters: Meters
+      minMatchingStops: Int
+      validityDurationDays: Int
+    PassExtraConfig:
+      derive: "Eq"
+      profilePhotoRefill: Maybe Bool
+      profilePhotoRefillMaxSdkVersion: Maybe Text
+    BusTrackingConfig:
+      derive: "Eq"
+      maxScoreDistanceInMeters: Double
+      goodScoreDistanceInMeters: Double
+      fairScoreDistanceInMeters: Double
+      maxScore: Double
+      goodScore: Double
+      fairScore: Double
+      thresholdFactor: Double
+      thresholdSeconds: Double
+      movementThresholdInMeters: Double
+    BusTierSortingConfig:
+      derive: "Eq"
+      tier: BecknV2.FRFS.Enums.ServiceTierType
+      rank: Int
+    ServiceTierRelationshipCfg: # move it to integrated bpp config if required in future 🙂
+      derive: "Eq"
+      serviceTierType: BecknV2.FRFS.Enums.ServiceTierType
+      vehicleType: BecknV2.OnDemand.Enums.VehicleCategory
+      canBoardIn: "[BecknV2.FRFS.Enums.ServiceTierType]"
+    ServiceTierSource:
+      enum: "NANDI,QUOTES"
+    SpecialVehicleNotificationConfig:
+      derive: "Eq"
+      vehicleNo: Text
+      notificationTitle: Text
+      notificationMessage: Text
+    BetterPointWalkDistanceSource:
+      enum: "STRAIGHT_LINE,MAPS"
+    ExternalSOSFlow:
+      enum: "ERSS,GJ112,Trinity"
+    # Corporate shuttle per-city timings, all in seconds before the rider boards (their stop's time on their trip), and
+    # the seats on one shuttle. Every field but the Maybe ones is required: a city without this config cannot plan or show shuttle
+    # rides.
+    CorporateShuttleConfig:
+      derive: "Eq"
+      finaliseBeforeSec: Int # a session is finalised this long before its first shuttle leaves: the riders enrolled that day get their seats on the GIMS routes and the runs go to the driver platform (ops can finalise earlier from the control centre)
+      sendTripPlannedViaWhatsapp: Maybe Bool # true: when the session is finalised (by the job or by ops) each rider also gets their planned trip (stop and boarding time) on WhatsApp, through the city's WHATSAPP_SHUTTLE_TRIP_PLANNED merchant message (riders opted in only); later changes and the driver assignment stay push-only
+      requireSubscription: Bool # true: only riders with a subscription covering the date are planned; false: the interest form alone confirms the rider
+      allowNewStops: Bool # true: a rider may pick any location, planned into a new stop that needs approval; false: riders pick one of the company's stops in GIMS
+      # the vehicles its routes run with (at least one): the planner fills the largest as its shuttle and the smallest as
+      # the auto for who is left, gives a route the smallest that seats its fullest trip unless ops chose another, and
+      # reschedule offers a trip while its vehicle has a seat free; a route's seats are sold and its run made with its
+      # vehicle's service tier (the driver platform has a SharedRoute fare product per tier)
+      vehicles: "Maybe [ShuttleVehicle]"
+      # the times the rider app offers in the shuttle form, set by ops: leaving home (morning) and leaving the office
+      # (evening); none: the app offers its own. Not checked on a request: a rider keeps a time ops took off the list
+      morningSlots: "Maybe [TimeOfDay]"
+      eveningSlots: "Maybe [TimeOfDay]"
+      # when enrolment closes, set by ops: the rider app counts down to it on the splash; none or past: no countdown.
+      # Only shown: a rider can still send the form after it
+      enrolmentClosesAt: Maybe UTCTime
+      planner: Maybe ShuttlePlannerConfig # what the route planner goes by; a value left out has the planner's default
+    # Corporate shuttle: a vehicle its routes run with: a ride-hailing service tier, the riders it seats and the fewest it
+    # runs with.
+    ShuttleVehicle:
+      derive: "Eq"
+      serviceTier: ServiceTierType
+      seats: Int
+      minRiders: Int
+      count: Maybe Int # how many run at one time (each slot each way); none: as many as needed
+    # Corporate shuttle: what the route planner goes by, for the base routes (the next time they are planned and saved) and
+    # for each session's fixed (FR) and dynamic (DR) routes once its cancellation window closes.
+    ShuttlePlannerConfig:
+      derive: "Eq"
+      maxWalkMeters: Maybe Int # 500: the furthest anyone walks to their pickup point
+      maxRideMinutes: Maybe Int # 40: the longest a route takes from its first stop to the office, or from it to the last
+      stopWaitSec: Maybe Int # 60: how long the shuttle waits at each stop
+      defaultPlan: Maybe Text # FR: the plan (FR or DR) a session is confirmed on when ops have not chosen one by confirmBeforeSec
+      minRidersToRun: Maybe Int # 1: FR: a route left with fewer riders than this is not run that session
+      maxPickupShiftMinutes: Maybe Int # 15: DR: how far a rider's pickup time may move from the base plan's
+      bufferWarnMinutes: Maybe Int # 15: a ride this many minutes longer than driving straight there is flagged
+      bufferMaxMinutes: Maybe Int # 20: a ride this many minutes longer than driving straight there is over the limit
+      slotGapMinutes: Maybe Int # 60: how far apart the two slots each way are at least
+      mergeStopsMeters: Maybe Int # 150: pickups this close are one stop, when everyone can walk there
+      endStopDetourSec: Maybe Int # 600: how much longer the shuttle may drive to reach the home at the end of its route
+      extraRidePercent: Maybe Int # 30: how much longer than driving straight there anyone rides, in percent of that drive
+      loneRideExtraMinutes: Maybe Int # 15: how much longer anyone may ride so that someone alone can share
+      morningLeadMinutes: Maybe Int # 30: the traffic to the office is the one this long before the first slot
+      maxWalkMetersCap: Maybe Int # 1000: the furthest ops may let a rider walk when they place them past maxWalkMeters (a plan's suggestions)
+      extraRidePercentCap: Maybe Int # 60: the most ops may raise extraRidePercent to when they place a rider (a plan's suggestions)
+      testMode: Maybe Bool # false: allows short test windows and resetting a session from the control centre; never on in production
+    FavouriteBusConfig:
+      derive: "Eq"
+      cardEnabled: Maybe Bool
+      maxRoutes: Maybe Int
+      maxFavouriteRoutes: Maybe Int
+      maxWindowMins: Maybe Int
+      routeBatchSize: Maybe Int
+      maxShardsPerRoute: Maybe Int
+      pushConcurrency: Maybe Int
+      tickIntervalSecs: Maybe Int
+      liveEtaThresholdSecs: Maybe Int
+      scheduleEtaThresholdSecs: Maybe Int
+      secondPushDelaySecs: Maybe Int
+      arrivalAlertSecs: Maybe Int
+      arrivalAlertMinSecs: Maybe Int
+      maxArrivalAlerts: Maybe Int
+      arrivalAlertGapSecs: Maybe Int
+      urgentEtaSecs: Maybe Int
+      highPriorityEverySecs: Maybe Int
+      liveActivityStaleAfterSecs: Maybe Int
+      tickerLockSecs: Maybe Int
+      routeLockSecs: Maybe Int
+      stallAlertSecs: Maybe Int
+      slowTickSecs: Maybe Int
+      excludedServiceTiers: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]" # bus types left out of favourite bus reminders; null = none
+    ParkingConfig:
+      derive: "Eq"
+      advanceBookingMaxDays: Maybe Int # days ahead a parking slot can be booked; null = 0 (today only)
+      holdSeconds: Maybe Int # how long an unpaid parking booking holds its space; null = 300
+      violationFines: Maybe ParkingViolationFines
+      citizenReportLimits: Maybe CitizenReportLimits
+    ParkingViolationFines:
+      derive: "Eq"
+      clamping: Maybe Kernel.Types.Common.HighPrecMoney # null = 0
+      towing: Maybe Kernel.Types.Common.HighPrecMoney # null = 0
+    CitizenReportLimits:
+      derive: "Eq"
+      perHour: Maybe Int # reports per reporter per hour; null = 5
+      perDay: Maybe Int # null = 20
+      plateCooldownSeconds: Maybe Int # one report per plate per place in this window; null = 3600
+    ExternalSOSTriggerSource:
+      enum: "FRONTEND,DASHBOARD"
+    ExternalSOSConfig:
+      derive: "Eq"
+      flow: ExternalSOSFlow
+      triggerSource: ExternalSOSTriggerSource
+      mediaRequired: Bool
+      latLonRequired: Bool
+      trackingLinkRequired: Bool
+      tracePollingIntervalSeconds: Maybe Seconds
+      stateCode: Maybe Text
+
+  tableName: rider_config
+
+  derives: "Show, Generic, ToJSON, FromJSON, Eq"
+
+  fields:
+    merchantOperatingCityId: Id MerchantOperatingCity
+    enableLocalPoliceSupport: Bool
+    enableIGMIssueFlow: Bool
+    metroBookingAllowed: Maybe Bool
+    suburbanBookingAllowed: Maybe Bool
+    busBookingAllowed: Maybe Bool
+    metroTicketAllowed: Maybe Bool # Controls ticket booking availability (toggled by circuit breaker)
+    suburbanTicketAllowed: Maybe Bool
+    busTicketAllowed: Maybe Bool
+    metroFareCachingAllowed: Maybe Bool
+    suburbanFareCachingAllowed: Maybe Bool
+    busFareCachingAllowed: Maybe Bool
+    enableSubwayFrfsSearch: Maybe Bool
+    enableMetroFrfsSearch: Maybe Bool
+    ptCircuitBreakerConfig: Maybe Value
+    localPoliceNumber: Maybe Text
+    enableSupportForSafety: Bool
+    videoFileSizeUpperLimit: Int
+    timeDiffFromUtc: Seconds
+    enableEmergencyContactAddedMessage: Bool
+    safetyCheckStartTime: Seconds
+    safetyCheckEndTime: Seconds
+    trackingShortUrlPattern: Text
+    specialZoneRadius: Int
+    appUrl: Text
+    seatBookingTtl: Maybe Int
+    busTripTtl: Maybe Int
+    seatBookingCleanupTtl: Maybe Int
+    distanceWeightage: Int
+    isAvoidToll: Bool
+    enableRouteCacheRead: Maybe Bool
+    routeCacheMaxDurationDeviation: Maybe Seconds
+    enableDynamicPickupEta: Maybe Bool
+    pickupEtaRefreshIntervalSeconds: Maybe Seconds
+    autoUnblockSafetyCenterAfterDays: Int
+    placeNameCacheExpiryDays: Maybe Int
+    enableAdjacentGeoHashPlaceNameLookup: Maybe Bool
+    passExpiryReminderDays: Maybe Int
+    remindEverydayUntilPassExpiry: Maybe Bool
+    passExpiryReminderBatchSize: Maybe Int
+    legalPolicyNotificationBatchSize: Maybe Int
+    sendLegalPolicyUpdateEmail: Maybe Bool
+    passExpiryReminderNextRunLocalTime: Maybe TimeOfDay
+    bookingSyncStatusCallSecondsDiffThreshold: Maybe Int
+    kaptureQueue: Text # deprecated
+    kaptureConfig: IssueManagement.Common.KaptureConfig
+    enableXyneSupportBot: Maybe Bool
+    favouriteBusConfig: Maybe FavouriteBusConfig
+    emailOtpConfig: Maybe Email.Types.EmailOTPConfig
+    emailMagicLinkConfig: Maybe Email.Types.EmailMagicLinkConfig
+    emailBusinessVerificationConfig: Maybe Email.Types.EmailBusinessVerificationConfig
+    ivrTriggerDelay: NominalDiffTime
+    policeTriggerDelay: NominalDiffTime
+    exotelAppIdMapping: Maybe ExotelMapping
+    hardLimitForSafetyJobs: Int
+    exotelStatusCheckSchedulerDelay: Int
+    incidentReportSupport: Bool
+    syncSearchDispatchConfig: Maybe SyncSearchDispatchConfig
+    appAttestationConfig: Maybe AppAttestationConfig
+    silentReallocationWindowSeconds: Maybe Seconds
+    cxAgentDetails: "Maybe [CxAgentDetails]"
+    csAlertTriggerDelay: NominalDiffTime
+    avgSpeedInKmPerHr: Kilometers
+    sensitiveWords: "Maybe [Text]"
+    sensitiveWordsForExactMatch: "Maybe [Text]"
+    payoutBatchSize: Maybe Int
+    payoutBatchDelay: NominalDiffTime
+    makeMultiModalSearch: Bool
+    maximumWalkDistance: Meters
+    minimumWalkDistance: Meters
+    permissibleModes: "Maybe [GeneralVehicleType]"
+    busTransitTypes: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]"
+    subwayTransitTypes: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]"
+    busTrackingNotificationTiers: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]"
+    busApproachingNotificationTiers: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]"
+    frfsKeepJourneyConfirmedUntilDeparture: Maybe Bool
+    frfsDriverDetailsLeadTimeSeconds: Maybe Seconds
+    corporateShuttleConfig: "Maybe CorporateShuttleConfig" # corporate shuttle timings (X, K, Y) and seats; null: the city has no corporate shuttle
+    journeyOptionsSortingType: Maybe JourneyOptionsSortingType
+    maxAllowedPublicTransportLegs: Int
+    driverReferredSearchReqExpiry: Maybe Seconds
+    dynamicLogicUpdatePassword: Text
+    feedbackAlertRatingThreshold: Int
+    autoFavouriteDriverOnFiveStarRating: Bool
+    postRideSafetyNotificationDelay: NominalDiffTime
+    useUserSettingsForSafetyIVR: Bool
+    payoutReferralProgram: Bool
+    payoutReferralStartDate: UTCTime
+    thresholdCancellationPercentageToBlock: Maybe Int
+    minRidesToBlock: Maybe Int
+    minRidesToShowCancellationRate: Maybe Int
+    cancellationRateWindow: Maybe Int
+    cancellationRateCalculationThreshold: Maybe Int
+    enableCustomerCancellationRateBlocking: Maybe Bool
+    cancellationRateThresholdDaily: Maybe Int
+    cancellationRateThresholdWeekly: Maybe Int
+    cancellationRateThresholdMonthly: Maybe Int
+    dailyMinRidesForBlocking: Maybe Int
+    weeklyMinRidesForBlocking: Maybe Int
+    monthlyMinRidesForBlocking: Maybe Int
+    dailyMinRidesForNudging: Maybe Int
+    weeklyMinRidesForNudging: Maybe Int
+    monthlyMinRidesForNudging: Maybe Int
+    dailyOffenceSuspensionTimeHours: Maybe Int
+    weeklyOffenceSuspensionTimeHours: Maybe Int
+    monthlyOffenceSuspensionTimeHours: Maybe Int
+    dailyConditionCooldownTimeHours: Maybe Int
+    weeklyConditionCooldownTimeHours: Maybe Int
+    monthlyConditionCooldownTimeHours: Maybe Int
+    autoSendBookingDetailsViaWhatsapp: Maybe Bool
+    multimodalTesting: Bool
+    isFirstReferredRideEnabled: Bool
+    excludedVehicleVariants: "Maybe [ServiceTierType]"
+    rentalsConfig: "Maybe [RentalsConfig]"
+    intercitySearchLocations : "Maybe [IntercitySearchLocation]"
+    payoutReferralThresholdPerDay: Int
+    payoutReferralThresholdPerMonth: Int
+    variantListForNearByReq: "Maybe [VehicleVariant]"
+    nearByDriverRingBucketCfg: "Maybe [RingBucketCfg]"
+    nearbyDriverSearchRadius: Maybe Double
+    studentPassVerifyConfig: Maybe StudentPassVerifyConfig
+    passExtraConfig: Maybe PassExtraConfig
+    isDeviceIdCheckDisabled: Maybe Bool
+    enableBusFiltering: Maybe Bool
+    fareCacheRentalsConfig: "Maybe [RentalsConfig]"
+    fareCacheInterCitySearchLocations : "Maybe [IntercitySearchLocation]"
+    blockedUntilInMins : Maybe Minutes
+    ticketAssetDomain: Maybe Text
+    qrTicketRestrictionStartTime: Maybe TimeOfDay
+    qrTicketRestrictionEndTime: Maybe TimeOfDay
+    ticketingPermissionConfig: Maybe Value
+    parkingConfig: "Maybe ParkingConfig" # a missing field takes the code default
+    userServiceTierOrderConfig: "[VehicleServiceTierOrderConfig]"
+    defaultServiceTierOrderConfig: "[ServiceTierType]"
+    specialLocationTierOrderConfig: "Maybe [SpecialLocationTierOrderConfig]"
+    boostSearchPreSelectionServiceTierConfig: "[VehicleServiceTierOrderConfig]"
+    noOfRideRequestsConfig: Int
+    busTrackingConfig: "Maybe BusTrackingConfig"
+    enableBoardingProximityCheck: Maybe Bool
+    boardingMatchRadiusInMeters: Maybe Double
+    boardingBusPingMaxAgeSeconds: Maybe Double
+    boardingMaxBookingStartDriftSeconds: Maybe Double
+    busTierSortingConfig: "Maybe [BusTierSortingConfig]"
+    pickupInstructionsThreshold: Int
+    pickupInstructionsProximityMeters: Int
+    enableMultiModalForAllUsers: Maybe Bool
+    unifiedQREnabled: Maybe Bool
+    passStatusUpdateBatchSize: Maybe Int
+    nyRegularSubscriptionBatchSize: Maybe Int
+    nyRegularExecutionTimeOffsetMinutes: Maybe Int
+    nyRegularMinGapSeconds: Seconds
+    initiateFirstMultimodalJourney: Bool
+    enableAutoJourneyRefund: Bool
+    refundBufferTTLSec: Maybe Seconds
+    filterWalkAndUnspecifiedTransitModes: Bool
+    nyRegularMasterJobNextRunOffsetSeconds: NominalDiffTime
+    sourceOfServiceTier: ServiceTierSource
+    domainRouteCalculationEnabledModes: "Maybe [GeneralVehicleType]"
+    upcomingBusThresholdSec: Maybe Seconds
+    flowStatusLiveJourneyWindowSec: Maybe Seconds
+    flowStatusFeedbackWindowSec: Maybe Seconds
+    flowStatusUnpaidJourneyWindowSec: Maybe Seconds
+    flowStatusStaleJourneyLookbackSec: Maybe Seconds
+    flowStatusCancellationInfoWindowSec: Maybe Seconds
+    serviceTierRelationshipCfg: "Maybe [ServiceTierRelationshipCfg]"
+    busScanRouteCalculationEnabledModes: "Maybe Bool"
+    trackVehicleKeyExpiry: Maybe Int
+    distanceToNearestStopThreshold: Maybe Int
+    validateSetOnboardingVehicleRequest: Maybe Bool
+    nonAllowedOverrideFleetNoServiceTiers: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]"
+    domainPublicTransportDataVersion: Maybe Int
+    updateTicketValidityInSecondsPostSetOnboarding: Maybe Seconds
+    enableRideEndOffers: Bool
+    enableRideHailingOffers: Bool
+    enableRewardsManagement: Bool
+    allowMultipleOpenMeterRides: Bool
+    openMeterMaxIdleHours: Int
+    metricsBlacklistPatterns: "Maybe [Text]"
+    dashboardMediaFileUrlPattern : Maybe Text
+    maxNearbyBuses: Maybe Int
+    nearbyBusSearchRadius: Maybe Double
+    enableEditLocationWithoutRide: Maybe Bool
+    enableRentalStopUpdates: Maybe Bool
+    enableOneWayStopEdits: Maybe Bool # Riders can add, edit, reorder and remove stops on dynamic and OTP one-way rides once a driver is assigned; Nothing = off
+    maxStopsOnOneWayRide: Maybe Int # Most stops (reached + unreached) a one-way ride can have after a stop change; Nothing = 2. Keep equal to transporterConfig.maxStopsOnOneWayRide on the driver app: if the rider value is higher, the driver app refuses the change only after the rider has a fare preview request
+    minDistanceBetweenStops: Maybe Meters # One-way stop changes: a new stop closer than this (straight line) to the point before or after it on the trip is refused; Nothing = 10 m, 0 = no check
+    enableShareNumberWithDriver: Maybe Bool
+    pushConsentToBpp: Maybe Bool
+    defaultOtpLessRide: Maybe Bool # true = no ride OTP needed, unless the rider chose to keep it; Nothing = OTP needed
+    nearestWaypointsWaitMs: Maybe Int # Origin serviceability with nearestWaypoints: how long it waits for the nearest road points after its own answer is ready; Nothing = 200 ms
+    nearbyBusMaxTimeThreshold: Maybe Int
+    specialVehicleNotificationConfigs: "Maybe [SpecialVehicleNotificationConfig]"
+    offerListCacheVersion: Maybe Text
+    dynamicLinkTagValidityHours: Maybe Int
+    frfsMetricsApiKey: Maybe Text
+    subwayRestrictionStartTime: Maybe TimeOfDay
+    subwayRestrictionEndTime: Maybe TimeOfDay
+    nearbyBusRadiusBucketStep: Maybe Meters
+    singleModeWalkSpeed: Maybe Double
+    kafkaTopicName: Text
+    staticCustomerIdThresholdDay: Maybe Day
+    invoiceLogoUrl: Maybe Text
+    externalSOSConfig: Maybe ExternalSOSConfig
+    maxNumberOfLuggages: Maybe Int
+    enableAcUpgrade: Maybe Bool # riders on a non-AC tier may ask their driver for AC, for a fee
+    sosTrackingLink: Maybe Text
+    maxLiveVehiclesPerRoute: Int
+    maxAlternateRouteVehicles: Int
+    routeServiceabilityMaxPublicTransportLegs: Maybe Int
+    dropSchedulesPastSourceStop: Maybe Bool
+    includeVehiclesWithNoEta: Maybe Bool
+    invoiceEmailEnabled: Maybe Bool
+    # Better route point suggestion: detect a point already on the search route that
+    # is a short walk from the customer's pickup/drop but cuts a large detour out of
+    # the ride (one-ways, dividers, lanes). Suggested as an extra estimate, the
+    # customer's own pickup/drop are never silently overridden.
+    enableBetterRoutePointSuggestion: Maybe Bool
+    minRideDistanceSavingForBetterPoint: Maybe Meters
+    # The pickup-side walk cap, and the fallback for the drop side when the drop is not
+    # configured separately. Leaving it unset is what keeps the feature off for a city.
+    maxWalkDistanceForBetterPoint: Maybe Meters
+    # The drop side is a different ask: a customer walking the last stretch is not carrying
+    # the wait a pickup carries, and the two ends of a ride rarely deserve the same cap.
+    # Unset means the drop is held to the pickup's cap, as it was before this existed.
+    maxWalkDistanceForBetterPointAtDrop: Maybe Meters
+    # How many metres of riding one metre of walking is worth when ranking candidate
+    # points. 1 sends the customer to the walk cap for any extra saving; higher values
+    # keep short walks winning. Ranking only -- never changes whether a point qualifies.
+    betterPointWalkAversion: Maybe Double
+    # Thresholds scale with the ride: a 300m walk is absurd on a 2km hop and trivial on a
+    # 20km one. minRideDistanceSavingForBetterPoint / maxWalkDistanceForBetterPoint act as
+    # the absolute floor and ceiling around these.
+    #
+    # The walk percentage splits by end alongside the absolute cap, and has to: the
+    # effective cap is the smaller of the two, so a drop-side absolute cap on its own would
+    # be silently overruled by a shared percentage on every ride short enough for the
+    # percentage to bind.
+    betterPointMaxWalkPctOfRide: Maybe Double
+    betterPointMaxWalkPctOfRideAtDrop: Maybe Double
+    betterPointMinSavingPctOfRide: Maybe Double
+    # How far off the parent's route a customer-chosen point may sit and still be priced by
+    # trimming that route. Beyond this the trim would describe a ride that does not pass
+    # through the point at all, so a fresh route is resolved instead -- one map call, on a
+    # path the customer is explicitly waiting on.
+    betterPointMaxOffRouteDistance: Maybe Meters
+    # "find a better driver": city switch, minimum trip distance, rollout fraction.
+    betterDriverSearchEnabled: Maybe Bool
+    minTripDistanceForBetterDriverSearch: Maybe Meters
+    betterDriverSearchEligibilityProbability: Maybe Double
+    # Off/unset: the shape we would pick is priced before /rideSearch answers, so it arrives
+    # with the estimates. On: it is dispatched with the others and collected from
+    # 'alternateSuggestions' on the results poll instead, which keeps the provider round trip off
+    # the search's critical path at the cost of the suggestion appearing a beat later.
+    betterPointLoadSuggestionsAsync: Maybe Bool
+    # Whether select may reverse-geocode a moved walk-and-save pickup/drop that the app did
+    # not name. Off by default: it is a paid map call on the booking path, and the app
+    # geocodes its own markers, so the fallback should be opted into rather than assumed.
+    # With it off an unnamed point keeps the customer's own address, which is a short walk
+    # away -- a worse name, not a wrong place.
+    betterPointResolvePlaceNameOnSelect: Maybe Bool
+    # How the walk to a suggested pickup/drop is measured. STRAIGHT_LINE (the default) is free
+    # but blind to dividers and one-ways; MAPS asks the provider set in
+    # MerchantServiceUsageConfig.getBetterPointWalkDistance for the walking distance.
+    betterPointWalkDistanceSource: Maybe BetterPointWalkDistanceSource
+    # Categories sent regardless of the rider's own NOTIFICATION_PREFERENCE
+    # (isNotificationCategoryAllowed in Tools/Notifications.hs checks this first, before
+    # the rider's own opt-in list) -- for notifications that drive in-app behaviour
+    # (e.g. state sync, live tracking) rather than being purely informational, where
+    # suppressing the send would break the app, not just annoy the rider.
+    alwaysAllowedNotificationCategories: "[NotificationCategory]"
+    enableLegalComplianceDocuments: Maybe Bool
+    enableGoOnlinePolicyBlocker: Maybe Bool
+    manualChargeApprovalMinCustomerVersion: Maybe Text
+    smsOtpAllowedCountryCodes: "Maybe [Text]" # Mobile country codes (e.g. "+91") that may receive an OTP over SMS. Nothing = no restriction
+    enablePersonCallIdentity: Maybe Bool # When True, Twilio in-app calls use the per-person call identity (person.call_identity) and the TwiML endpoint checks the caller and whether calling is still allowed. Nothing = per-ride identities, no checks
+    earlyRideEndSafetyCheckThreshold: Maybe Meters
+    invoiceShareValidityDays: Maybe Int
+    invoiceShareMaxAttempts: Maybe Int
+
+  beamType:
+    ivrTriggerDelay: Maybe Seconds
+    policeTriggerDelay: Maybe Seconds
+    hardLimitForSafetyJobs: Maybe Seconds
+    exotelStatusCheckSchedulerDelay: Maybe Seconds
+    incidentReportSupport: Maybe Bool
+    enableIGMIssueFlow: Maybe Bool
+    csAlertTriggerDelay: Maybe Seconds
+    avgSpeedInKmPerHr: Maybe Kilometers
+    payoutBatchDelay: Maybe Seconds
+    makeMultiModalSearch: Maybe Bool
+    maximumWalkDistance: Maybe Meters
+    minimumWalkDistance: Maybe Meters
+    maxAllowedPublicTransportLegs: Maybe Int
+    maxLiveVehiclesPerRoute: Maybe Int
+    maxAlternateRouteVehicles: Maybe Int
+    dynamicLogicUpdatePassword: Maybe Text
+    feedbackAlertRatingThreshold: Maybe Int
+    autoFavouriteDriverOnFiveStarRating: Maybe Bool
+    postRideSafetyNotificationDelay: Maybe Seconds
+    useUserSettingsForSafetyIVR: Maybe Bool
+    payoutReferralProgram: Maybe Bool
+    multimodalTesting: Maybe Bool
+    payoutReferralStartDate: Maybe UTCTime
+    isFirstReferredRideEnabled: Maybe Bool
+    payoutReferralThresholdPerDay: Maybe Int
+    payoutReferralThresholdPerMonth: Maybe Int
+    variantListForNearByReq: Maybe [Text]
+    nearByDriverRingBucketCfg: Maybe Value
+    studentPassVerifyConfig: Maybe Value
+    favouriteBusConfig: Maybe Value
+    passExtraConfig: Maybe Value
+    corporateShuttleConfig: Maybe Value
+    parkingConfig: Maybe Value
+    fareCacheRentalsConfig : Maybe Value
+    fareCacheInterCitySearchLocations : Maybe Value
+    userServiceTierOrderConfig: Maybe Value
+    defaultServiceTierOrderConfig: Maybe [ServiceTierType]
+    specialLocationTierOrderConfig: Maybe Value
+    boostSearchPreSelectionServiceTierConfig: Maybe Value
+    noOfRideRequestsConfig: Maybe Int
+    busTrackingConfig: Maybe Value
+    busTierSortingConfig: Maybe Value
+    specialVehicleNotificationConfigs: Maybe Value
+    serviceTierRelationshipCfg: Maybe Value
+    nonAllowedOverrideFleetNoServiceTiers: Maybe Value
+    pickupInstructionsThreshold: Maybe Int
+    pickupInstructionsProximityMeters: Maybe Int
+    initiateFirstMultimodalJourney: Maybe Bool
+    nyRegularMinGapSeconds: Maybe Seconds
+    enableAutoJourneyRefund: Maybe Bool
+    filterWalkAndUnspecifiedTransitModes: Maybe Bool
+    nyRegularMasterJobNextRunOffsetSeconds: Maybe Seconds
+    sourceOfServiceTier: Maybe ServiceTierSource
+    enableRideEndOffers: Maybe Bool
+    enableRideHailingOffers: Maybe Bool
+    enableRewardsManagement: Maybe Bool
+    allowMultipleOpenMeterRides: Maybe Bool
+    openMeterMaxIdleHours: Maybe Int
+    kafkaTopicName: Maybe Text
+    staticCustomerIdThresholdDay: Maybe Day
+    externalSOSConfig: Maybe Value
+    syncSearchDispatchConfig: Maybe Value
+    appAttestationConfig: Maybe Value
+    alwaysAllowedNotificationCategories: "Maybe [Text]"
+  constraints:
+    merchantOperatingCityId: PrimaryKey
+    frfsMetricsApiKey: "!SecondaryKey"
+
+  intermediateTransformers:
+    fromTType:
+      - now: Kernel.Types.Common.getCurrentTime|EM
+      - payoutReferralStartDate_: fromMaybe now payoutReferralStartDate|E
+  fromTType:
+    ivrTriggerDelay: fromMaybe 3000 (Kernel.Utils.Common.secondsToNominalDiffTime <$> ivrTriggerDelay)|E
+    policeTriggerDelay: fromMaybe 60 (Kernel.Utils.Common.secondsToNominalDiffTime <$> policeTriggerDelay)|E
+    hardLimitForSafetyJobs: fromMaybe 21600 (Kernel.Types.Time.getSeconds <$> hardLimitForSafetyJobs)|E
+    exotelStatusCheckSchedulerDelay: maybe 120 Kernel.Types.Time.getSeconds exotelStatusCheckSchedulerDelay|E
+    incidentReportSupport: fromMaybe False incidentReportSupport|E
+    enableIGMIssueFlow: fromMaybe False enableIGMIssueFlow|E
+    csAlertTriggerDelay: fromMaybe 60 (Kernel.Utils.Common.secondsToNominalDiffTime <$> csAlertTriggerDelay)|E
+    avgSpeedInKmPerHr: fromMaybe 20 avgSpeedInKmPerHr|E
+    payoutBatchDelay: fromMaybe 10 (Kernel.Utils.Common.secondsToNominalDiffTime <$> payoutBatchDelay)|E
+    makeMultiModalSearch: fromMaybe False makeMultiModalSearch|E
+    maximumWalkDistance: fromMaybe 600 maximumWalkDistance|E
+    minimumWalkDistance: fromMaybe 100 minimumWalkDistance|E
+    maxAllowedPublicTransportLegs: fromMaybe (2) maxAllowedPublicTransportLegs|E
+    maxLiveVehiclesPerRoute: fromMaybe 5 maxLiveVehiclesPerRoute|E
+    maxAlternateRouteVehicles: fromMaybe 7 maxAlternateRouteVehicles|E
+    dynamicLogicUpdatePassword: fromMaybe "dummy-password" dynamicLogicUpdatePassword|E
+    feedbackAlertRatingThreshold: fromMaybe 3 feedbackAlertRatingThreshold|E
+    autoFavouriteDriverOnFiveStarRating: fromMaybe False autoFavouriteDriverOnFiveStarRating|E
+    postRideSafetyNotificationDelay: fromMaybe 60 (Kernel.Utils.Common.secondsToNominalDiffTime <$> postRideSafetyNotificationDelay)|E
+    useUserSettingsForSafetyIVR: fromMaybe False useUserSettingsForSafetyIVR|E
+    payoutReferralProgram: fromMaybe False payoutReferralProgram|E
+    payoutReferralStartDate: payoutReferralStartDate_|E
+    multimodalTesting: fromMaybe False multimodalTesting|E
+    isFirstReferredRideEnabled: fromMaybe False isFirstReferredRideEnabled|E
+    payoutReferralThresholdPerDay: fromMaybe 5 payoutReferralThresholdPerDay|E
+    payoutReferralThresholdPerMonth: fromMaybe 50 payoutReferralThresholdPerMonth|E
+    variantListForNearByReq: variantListForNearByReq >>= traverse (readMaybe . Data.Text.unpack)|E
+    nearByDriverRingBucketCfg: nearByDriverRingBucketCfg >>= Kernel.Utils.JSON.valueToMaybe|E
+    studentPassVerifyConfig: studentPassVerifyConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    favouriteBusConfig: favouriteBusConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    passExtraConfig: passExtraConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    corporateShuttleConfig: corporateShuttleConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    parkingConfig: parkingConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    fareCacheRentalsConfig : fareCacheRentalsConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    fareCacheInterCitySearchLocations : fareCacheInterCitySearchLocations >>= Kernel.Utils.JSON.valueToMaybe|E
+    userServiceTierOrderConfig: fromMaybe [] (userServiceTierOrderConfig >>= Kernel.Utils.JSON.valueToMaybe)|E
+    defaultServiceTierOrderConfig: fromMaybe Domain.Types.ServiceTierType.allServiceTiersTypes defaultServiceTierOrderConfig|E
+    specialLocationTierOrderConfig: specialLocationTierOrderConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    boostSearchPreSelectionServiceTierConfig: fromMaybe [] (boostSearchPreSelectionServiceTierConfig >>= Kernel.Utils.JSON.valueToMaybe)|E
+    busTierSortingConfig: (busTierSortingConfig >>= Kernel.Utils.JSON.valueToMaybe)|E
+    serviceTierRelationshipCfg: (serviceTierRelationshipCfg >>= Kernel.Utils.JSON.valueToMaybe)|E
+    nonAllowedOverrideFleetNoServiceTiers: (nonAllowedOverrideFleetNoServiceTiers >>= Kernel.Utils.JSON.valueToMaybe)|E
+    noOfRideRequestsConfig: fromMaybe 5 noOfRideRequestsConfig|E
+    busTrackingConfig: busTrackingConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    specialVehicleNotificationConfigs: (specialVehicleNotificationConfigs >>= Kernel.Utils.JSON.valueToMaybe)|E
+    pickupInstructionsThreshold: fromMaybe 4 pickupInstructionsThreshold|E
+    pickupInstructionsProximityMeters: fromMaybe 10 pickupInstructionsProximityMeters|E
+    initiateFirstMultimodalJourney: fromMaybe False initiateFirstMultimodalJourney|E
+    enableAutoJourneyRefund: fromMaybe False enableAutoJourneyRefund|E
+    nyRegularMinGapSeconds: fromMaybe 900 nyRegularMinGapSeconds|E
+    filterWalkAndUnspecifiedTransitModes: fromMaybe False filterWalkAndUnspecifiedTransitModes|E
+    nyRegularMasterJobNextRunOffsetSeconds: fromMaybe 86400 (Kernel.Utils.Common.secondsToNominalDiffTime <$> nyRegularMasterJobNextRunOffsetSeconds)| E
+    sourceOfServiceTier: fromMaybe (Domain.Types.RiderConfig.NANDI) sourceOfServiceTier|E
+    enableRideEndOffers: fromMaybe False enableRideEndOffers|E
+    enableRideHailingOffers: fromMaybe False enableRideHailingOffers|E
+    enableRewardsManagement: fromMaybe False enableRewardsManagement|E
+    allowMultipleOpenMeterRides: fromMaybe False allowMultipleOpenMeterRides|E
+    openMeterMaxIdleHours: fromMaybe 12 openMeterMaxIdleHours|E
+    kafkaTopicName: fromMaybe "gps-data" kafkaTopicName|E
+    staticCustomerIdThresholdDay: staticCustomerIdThresholdDay|E
+    externalSOSConfig: externalSOSConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    syncSearchDispatchConfig: syncSearchDispatchConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    appAttestationConfig: appAttestationConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    alwaysAllowedNotificationCategories: fromMaybe [Domain.Types.Extra.RiderPreferences.RIDE_RELATED, Domain.Types.Extra.RiderPreferences.SAFETY] (alwaysAllowedNotificationCategories >>= traverse (readMaybe . Data.Text.unpack))|E
+
+  toTType:
+    ivrTriggerDelay: (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds)|I
+    policeTriggerDelay: (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds)|I
+    hardLimitForSafetyJobs: Just $ Kernel.Types.Common.Seconds hardLimitForSafetyJobs|E
+    exotelStatusCheckSchedulerDelay: Just $ Kernel.Types.Common.Seconds exotelStatusCheckSchedulerDelay|E
+    incidentReportSupport: Just incidentReportSupport|E
+    enableIGMIssueFlow: Just enableIGMIssueFlow|E
+    csAlertTriggerDelay: (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds)|I
+    avgSpeedInKmPerHr: Just avgSpeedInKmPerHr|E
+    payoutBatchDelay: (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds)|I
+    makeMultiModalSearch: Just makeMultiModalSearch|E
+    maximumWalkDistance: Just maximumWalkDistance|E
+    minimumWalkDistance: Just minimumWalkDistance|E
+    maxAllowedPublicTransportLegs: Just maxAllowedPublicTransportLegs|E
+    maxLiveVehiclesPerRoute: Just maxLiveVehiclesPerRoute|E
+    maxAlternateRouteVehicles: Just maxAlternateRouteVehicles|E
+    dynamicLogicUpdatePassword: Just dynamicLogicUpdatePassword|E
+    feedbackAlertRatingThreshold: Just feedbackAlertRatingThreshold|E
+    autoFavouriteDriverOnFiveStarRating: Just autoFavouriteDriverOnFiveStarRating|E
+    postRideSafetyNotificationDelay: (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds)|I
+    useUserSettingsForSafetyIVR: Just useUserSettingsForSafetyIVR|E
+    payoutReferralProgram: Just payoutReferralProgram|E
+    payoutReferralStartDate: Just payoutReferralStartDate|E
+    multimodalTesting: Just multimodalTesting|E
+    isFirstReferredRideEnabled: Just isFirstReferredRideEnabled|E
+    payoutReferralThresholdPerDay: Just payoutReferralThresholdPerDay|E
+    payoutReferralThresholdPerMonth: Just payoutReferralThresholdPerMonth|E
+    variantListForNearByReq: variantListForNearByReq >>= Just . map show|E
+    nearByDriverRingBucketCfg: nearByDriverRingBucketCfg >>= Just . Data.Aeson.toJSON|E
+    studentPassVerifyConfig: studentPassVerifyConfig >>= Just . Data.Aeson.toJSON|E
+    favouriteBusConfig: favouriteBusConfig >>= Just . Data.Aeson.toJSON|E
+    passExtraConfig: passExtraConfig >>= Just . Data.Aeson.toJSON|E
+    corporateShuttleConfig: corporateShuttleConfig >>= Just . Data.Aeson.toJSON|E
+    parkingConfig: parkingConfig >>= Just . Data.Aeson.toJSON|E
+    fareCacheRentalsConfig : fareCacheRentalsConfig >>= Just . Data.Aeson.toJSON|E
+    fareCacheInterCitySearchLocations : fareCacheInterCitySearchLocations >>= Just . Data.Aeson.toJSON|E
+    userServiceTierOrderConfig: (Just . Data.Aeson.toJSON)|I
+    defaultServiceTierOrderConfig: Just defaultServiceTierOrderConfig|E
+    specialLocationTierOrderConfig: (specialLocationTierOrderConfig >>= Just . Data.Aeson.toJSON)|E
+    boostSearchPreSelectionServiceTierConfig: (Just . Data.Aeson.toJSON)|I
+    busTierSortingConfig: (busTierSortingConfig >>= Just . Data.Aeson.toJSON)|E
+    serviceTierRelationshipCfg: (serviceTierRelationshipCfg >>= Just . Data.Aeson.toJSON)|E
+    nonAllowedOverrideFleetNoServiceTiers: (nonAllowedOverrideFleetNoServiceTiers >>= Just . Data.Aeson.toJSON)|E
+    noOfRideRequestsConfig: Just noOfRideRequestsConfig|E
+    busTrackingConfig: busTrackingConfig >>= Just . Data.Aeson.toJSON|E
+    specialVehicleNotificationConfigs: (specialVehicleNotificationConfigs >>= Just . Data.Aeson.toJSON)|E
+    pickupInstructionsThreshold: Just pickupInstructionsThreshold|E
+    pickupInstructionsProximityMeters: Just pickupInstructionsProximityMeters|E
+    initiateFirstMultimodalJourney: Just initiateFirstMultimodalJourney|E
+    enableAutoJourneyRefund: Just enableAutoJourneyRefund|E
+    nyRegularMinGapSeconds: Just nyRegularMinGapSeconds|E
+    filterWalkAndUnspecifiedTransitModes: Just filterWalkAndUnspecifiedTransitModes|E
+    nyRegularMasterJobNextRunOffsetSeconds: (Just  . Kernel.Utils.Common.nominalDiffTimeToSeconds)|I
+    sourceOfServiceTier: Just sourceOfServiceTier|E
+    enableRideEndOffers: Just enableRideEndOffers|E
+    enableRideHailingOffers: Just enableRideHailingOffers|E
+    enableRewardsManagement: Just enableRewardsManagement|E
+    allowMultipleOpenMeterRides: Just allowMultipleOpenMeterRides|E
+    openMeterMaxIdleHours: Just openMeterMaxIdleHours|E
+    kafkaTopicName: Just kafkaTopicName|E
+    staticCustomerIdThresholdDay: staticCustomerIdThresholdDay|E
+    externalSOSConfig: (externalSOSConfig >>= Just . Data.Aeson.toJSON)|E
+    syncSearchDispatchConfig: (syncSearchDispatchConfig >>= Just . Data.Aeson.toJSON)|E
+    appAttestationConfig: (appAttestationConfig >>= Just . Data.Aeson.toJSON)|E
+    alwaysAllowedNotificationCategories: Just (map show alwaysAllowedNotificationCategories)|E
+
+
+  default:
+    alwaysAllowedNotificationCategories: "'{RIDE_RELATED,SAFETY}'"
+    enableLocalPoliceSupport: "false"
+    enableIGMIssueFlow: "false"
+    enableSupportForSafety: "false"
+    videoFileSizeUpperLimit: "15000000"
+    enableEmergencyContactAddedMessage: "true"
+    appUrl: "'nammayatri.in/link/rider/rmxw'"
+    timeDiffFromUtc: "19800"
+    safetyCheckStartTime: "75600"
+    safetyCheckEndTime: "21600"
+    trackingShortUrlPattern: "'https://nammayatri.in/t/'"
+    dashboardMediaFileUrlPattern: "'https://control-center.moving.tech/ops/<RIDES_OR_SOS>/<ID>?merchant=<MERCHANT_SHORT_ID>&city=<CITY_CODE>'"
+    specialZoneRadius: "150"
+    distanceWeightage: "70"
+    isAvoidToll: "true"
+    autoUnblockSafetyCenterAfterDays: "14"
+    kaptureQueue: "''"
+    kaptureConfig: '''{"kaptureQueue":"", "disposition":""}'''
+    exotelStatusCheckSchedulerDelay: "120"
+    avgSpeedInKmPerHr: "20"
+    makeMultiModalSearch: "false"
+    maximumWalkDistance: "600"
+    minimumWalkDistance: "100"
+    permissibleModes: "'{Walk, Bus, MetroRail, Subway}'"
+    busTransitTypes: "'{ORDINARY,NON_AC,SPECIAL,EXECUTIVE,EXPRESS,AC}'"
+    subwayTransitTypes: "'{FIRST_CLASS,SECOND_CLASS}'"
+    domainRouteCalculationEnabledModes: "'{Bus, Subway}'"
+    busScanRouteCalculationEnabledModes: "true"
+    maxAllowedPublicTransportLegs: "2"
+    maxLiveVehiclesPerRoute: "5"
+    maxAlternateRouteVehicles: "7"
+    postRideSafetyNotificationDelay : "60"
+    useUserSettingsForSafetyIVR: "false"
+    payoutReferralProgram: "false"
+    payoutReferralStartDate: "'2024-12-20 12:00:00.000000+00'"
+    multimodalTesting: "false"
+    blockedUntilInMins: "1440"
+    frfsDriverDetailsLeadTimeSeconds: "1800"
+    busTrackingConfig: '''{"maxScoreDistanceInMeters":15.0,"goodScoreDistanceInMeters":30.0,"fairScoreDistanceInMeters":45.0,"maxScore":10.0,"goodScore":7.0,"fairScore":4.0,"thresholdFactor":0.5,"thresholdSeconds":30.0,"movementThresholdInMeters":25.0}'''
+    enableMultiModalForAllUsers: "false"
+    unifiedQREnabled: "false"
+    initiateFirstMultimodalJourney: "false"
+    enableAutoJourneyRefund: "false"
+    filterWalkAndUnspecifiedTransitModes: "false"
+    upcomingBusThresholdSec: "3600"
+    sourceOfServiceTier: "'NANDI'"
+    trackVehicleKeyExpiry: "900"
+    distanceToNearestStopThreshold: "200"
+    validateSetOnboardingVehicleRequest: "false"
+    enableEditLocationWithoutRide: "true"
+    enableShareNumberWithDriver: "false"
+    pushConsentToBpp: "false"
+    kafkaTopicName: "'gps-data'"
+    autoFavouriteDriverOnFiveStarRating: "false"
+  queries:
+    findByMerchantOperatingCityId:
+      kvFunction: findOneWithKV
+      where: merchantOperatingCityId
+
+    findExotelAppletMappingByMOCID:
+      kvFunction: findOneWithKV
+      where: merchantOperatingCityId
+    findByFrfsMetricsApiKey:
+      kvFunction: findOneWithKV
+      where: frfsMetricsApiKey
+    updateCallingConfig:
+      kvFunction: updateOneWithKV
+      params: [enableShareNumberWithDriver, pushConsentToBpp]
+      where: merchantOperatingCityId
+
+    updateAppAttestationConfig:
+      kvFunction: updateOneWithKV
+      params: [appAttestationConfig]
+      where: merchantOperatingCityId
+
+  beamInstance:
+    - MakeTableInstances
+    - Custom Domain.Types.UtilsTH.mkCacParseInstance
+
+  sqlType:
+    emailOtpConfig: "json"
+    favouriteBusConfig: "json"
+    emailMagicLinkConfig: "json"
+    emailBusinessVerificationConfig: "json"
+    kaptureConfig: "json"
+    exotelAppIdMapping: "json"
+    cxAgentDetails: text []
+    sensitiveWords: text []
+    sensitiveWordsForExactMatch: text []
+    permissibleModes: text []
+    busTransitTypes: text []
+    subwayTransitTypes: text []
+    busTrackingNotificationTiers: text []
+    busApproachingNotificationTiers: text []
+    alwaysAllowedNotificationCategories: text []
+    domainRouteCalculationEnabledModes: text []
+    excludedVehicleVariants: text []
+    rentalsConfig: text []
+    intercitySearchLocations : text []
+    variantListForNearByReq: text []
+    nearByDriverRingBucketCfg: "json"
+    studentPassVerifyConfig: "json"
+    passExtraConfig: "json"
+    corporateShuttleConfig: "json"
+    fareCacheRentalsConfig : "json"
+    fareCacheInterCitySearchLocations : "json"
+    userServiceTierOrderConfig : "json"
+    defaultServiceTierOrderConfig: text []
+    specialLocationTierOrderConfig: "json"
+    boostSearchPreSelectionServiceTierConfig: "json"
+    blockedUntilInMins: int
+    frfsDriverDetailsLeadTimeSeconds: int
+    ticketingPermissionConfig: "json"
+    parkingConfig: "json"
+    busTrackingConfig: "json"
+    busTierSortingConfig: "json"
+    specialVehicleNotificationConfigs: "json"
+    serviceTierRelationshipCfg: "json"
+    nonAllowedOverrideFleetNoServiceTiers: "json"
+    metricsBlacklistPatterns: text []
+    smsOtpAllowedCountryCodes: text []
+    ptCircuitBreakerConfig: "json"
+    staticCustomerIdThresholdDay: date
+    externalSOSConfig: "json"
+    syncSearchDispatchConfig: "jsonb"
+    appAttestationConfig: "jsonb"
+
+#   configPilot:
+#     configType: RiderConfig
+#     fetchQuery: findByMerchantOperatingCityId
+#     returnType: Maybe
+#     configDomain: RIDER_CONFIG
+#     queryModule: Storage.CachedQueries.Merchant.RiderConfig
+
+  extraOperations:
+    - EXTRA_DOMAIN_TYPE_FILE

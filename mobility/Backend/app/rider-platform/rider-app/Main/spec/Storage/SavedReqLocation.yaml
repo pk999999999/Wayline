@@ -1,0 +1,141 @@
+imports:
+  Person: Domain.Types.Person
+  ServiceTierType: Domain.Types.ServiceTierType
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+
+
+SavedReqLocation:
+  tableName: saved_location
+  derives: Generic,Show,FromJSON,ToJSON
+  types:
+    SavedReqLocationAPIEntity:
+      lat: Double
+      lon: Double
+      street: Maybe Text
+      door: Maybe Text
+      city: Maybe Text
+      state: Maybe Text
+      country: Maybe Text
+      building: Maybe Text
+      areaCode: Maybe Text
+      area: Maybe Text
+      tag: Text
+      placeId: Maybe Text
+      ward: Maybe Text
+      locationName : Maybe Text
+      preferredServiceTierType: Maybe ServiceTierType
+      kind: Maybe SavedReqLocationKind
+      routeCode: Maybe Text
+      fromStopCode: Maybe Text
+      derive': Generic,FromJSON,ToJSON,Show,ToSchema
+    SavedReqLocationKind:
+      enum: "PLACE,BUS_ROUTE,FAVOURITE_BUS"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+  fields:
+    id: Id SavedReqLocation
+    lat: Double
+    lon: Double
+    street: Maybe Text
+    door: Maybe Text
+    city: Maybe Text
+    state: Maybe Text
+    country: Maybe Text
+    building: Maybe Text
+    areaCode: Maybe Text
+    area: Maybe Text
+    createdAt: UTCTime
+    updatedAt: UTCTime
+    tag: Text
+    isMoved: Maybe Bool
+    riderId: Id Person
+    placeId: Maybe Text
+    ward: Maybe Text
+    locationName: Maybe Text
+    preferredServiceTierType: Maybe ServiceTierType
+    kind: Maybe SavedReqLocationKind
+    routeCode: Maybe Text
+    fromStopCode: Maybe Text
+    reminderTime: Maybe Text
+    recurrenceRuleDays: Maybe [Int]
+    riderGeoHash: Maybe Text
+    merchantId: Maybe (Id Merchant)
+    merchantOperatingCityId: Maybe (Id MerchantOperatingCity)
+    activityPushToken: Maybe Text
+    activityStartedAt: Maybe UTCTime
+    reminderScheduleVersion: Maybe Int
+    reminderWindowMins: Maybe Int
+    notifyOnce: Maybe Bool
+    notifyOnceDate: Maybe UTCTime
+    liveShard: Maybe Int
+    reminderServiceTiers: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]"
+
+  default:
+    kind: "'PLACE'"
+
+  sqlType:
+    ward: character varying(255)
+    city: character varying(500)
+    country: character varying(500)
+    street: character varying(500)
+    door: character varying(500)
+    building: character varying(500)
+    areaCode: character varying(500)
+    area: character varying(500)
+    state: character varying(500)
+    tag: character varying(255)
+    placeId: text
+    locationName: character varying(500)
+    preferredServiceTierType: character varying(60)
+    kind: character varying(30)
+    routeCode: character varying(255)
+    fromStopCode: character varying(255)
+    reminderTime: character varying(5)
+    recurrenceRuleDays: integer[]
+    riderGeoHash: character varying(12)
+    merchantId: character varying(36)
+    merchantOperatingCityId: character varying(36)
+    activityPushToken: text
+    reminderServiceTiers: text[]
+
+  domainInstance:
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <SavedReqLocationKind>
+    - Custom Kernel.Utils.TH.mkFromHttpInstanceForEnum <SavedReqLocationKind>
+    - Custom Kernel.Utils.TH.mkToHttpInstanceForEnum <SavedReqLocationKind>
+
+  constraints:
+    id: PrimaryKey
+    riderId: SecondaryKey
+
+  excludedDefaultQueries:
+    - findByPrimaryKey
+    - updateByPrimaryKey
+  queries:
+    existsByRiderIdAndTag:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - riderId
+          - tag
+    deleteAllByRiderId:
+      kvFunction: deleteWithKV
+      where: riderId
+  cachedQueries:
+    deleteSavedLocation:
+      keyParams:
+        - riderId
+        - latLong: Kernel.External.Maps.LatLong
+      keyMaker: makeIdKey
+    findByLatLonAndRiderId:
+      keyParams:
+        - riderId
+        - latLong: Kernel.External.Maps.LatLong
+      keyMaker: makeIdKey
+      dbQuery: findByLatLonAndRiderId
+      dbQueryParams:
+        - riderId
+        - latLong: Kernel.External.Maps.LatLong
+  extraOperations:
+   - EXTRA_QUERY_FILE
+   - EXTRA_CACHED_QUERY_FILE
+
