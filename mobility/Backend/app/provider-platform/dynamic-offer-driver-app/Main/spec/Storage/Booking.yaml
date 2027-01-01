@@ -1,0 +1,457 @@
+imports:
+  DriverRedemptionMethod: Lib.Payment.Domain.Types.Offer
+  TripCategory: Domain.Types.Common
+  Area: Lib.Types.SpecialLocation
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Money: Kernel.Types.Common
+  RiderDetails: Domain.Types.RiderDetails
+  Location: Domain.Types.Location
+  Seconds: Kernel.Types.Common
+  FareParameters: Domain.Types.FareParameters
+  ServiceTierType: Domain.Types.Common
+  MerchantPaymentMethod: Domain.Types.MerchantPaymentMethod
+  City: Kernel.Types.Beckn.Context
+  Country: Kernel.Types.Beckn.Context
+  Currency: Kernel.Utils.Common
+  Estimate: Domain.Types.Estimate
+  DeliveryPersonDetails: Domain.Types.DeliveryPersonDetails
+  TripParty: Domain.Types.Trip
+  ConfigVersionMap: Lib.Yudhishthira.Types
+  Value: Data.Aeson
+  ParcelType: Domain.Types.ParcelType
+  BillingCategory: SharedLogic.Type
+  PaymentInstrument: Domain.Types.Extra.MerchantPaymentMethod
+  PaymentMode: Domain.Types.Extra.MerchantPaymentMethod
+  SearchTry: Domain.Types.SearchTry
+  FareSettlementType: Lib.Types.SpecialLocation
+  Language: Tools.Maps
+  AddOnData: Domain.Types.AddOnConfig
+  PaymentChargeDetails: BecknV2.OnDemand.Settlement
+  TaxBreakup: BecknV2.OnDemand.FareBreakup.Tax
+  DriverTaxRates: BecknV2.OnDemand.FareBreakup.Tax
+
+Booking:
+  derives: "Generic,Show,FromJSON,ToJSON"
+  types:
+    BookingStatus:
+      enum: "NEW,TRIP_ASSIGNED,COMPLETED,CANCELLED,REALLOCATED,RESCHEDULED"
+      derive: "HttpInstance"
+    BookingType:
+      enum: "SpecialZoneBooking,NormalBooking,NudgeRide"
+
+  fields:
+    id: Id Booking
+    transactionId: Text
+    quoteId: Text
+    status: BookingStatus
+    hasStops: Maybe Bool
+    bookingDeposit: Maybe HighPrecMoney
+    dynamicPricingLogicVersion: Maybe Int
+    estimatedCongestionCharge: Maybe HighPrecMoney
+    tripCategory: TripCategory
+    specialZoneOtpCode: Maybe Text
+    specialLocationTag: Maybe Text
+    specialLocationName: Maybe Text
+    fareSettlementType: Maybe FareSettlementType
+    disabilityTag: Maybe Text
+    area: Maybe Area
+    pickupGateId: Maybe Text
+    providerId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    fromLocGeohash: Maybe Text
+    toLocGeohash: Maybe Text
+    primaryExophone: Text
+    bapId: Text
+    billingCategory: BillingCategory
+    bapUri: Text
+    bapCity: Maybe City
+    bapCountry: Maybe Country
+    startTime: UTCTime
+    riderId: Maybe (Id RiderDetails)
+    numberShareConsent: Maybe Bool
+    fromLocation: Location
+    toLocation: Maybe Location
+    stops: "[Location]"
+    vehicleServiceTier: ServiceTierType
+    vehicleServiceTierName: Text
+    vehicleServiceTierSeatingCapacity: Maybe Int
+    vehicleServiceTierAirConditioned: Maybe Double # deprecated
+    isAirConditioned: Maybe Bool
+    estimatedDistance: Maybe Meters
+    maxEstimatedDistance: Maybe HighPrecMeters
+    estimatedFare: HighPrecMoney
+    currency: Currency
+    estimatedDuration: Maybe Seconds
+    estimatedStaticDuration: Maybe Seconds
+    fareParams: FareParameters
+    riderName: Maybe Text
+    paymentMethodId: Maybe (Id MerchantPaymentMethod)
+    tollCharges: Maybe HighPrecMoney
+    tollNames: Maybe [Text]
+    tollIds: Maybe [Text]
+    createdAt: UTCTime
+    updatedAt: UTCTime
+    paymentUrl: Maybe Text
+    stopLocationId: Maybe (Id Location)
+    distanceToPickup: Maybe Meters
+    distanceUnit: DistanceUnit
+    returnTime: Maybe UTCTime
+    roundTrip: Maybe Bool
+    isScheduled: Bool
+    estimateId: Maybe (Id Estimate)
+    paymentId: Maybe Text
+    isDashboardRequest: Bool
+    bookingType: Maybe BookingType
+    senderDetails: Maybe DeliveryPersonDetails
+    receiverDetails: Maybe DeliveryPersonDetails
+    parcelType: Maybe ParcelType
+    parcelQuantity: Maybe Int
+    initiatedAs: Maybe TripParty
+    isReferredRide: Maybe Bool
+    isSpotRide: Maybe Bool
+    isSafetyPlus : Bool
+    # A shared-route run (trip category SharedRoute) is a booking the materialiser creates from a GTFS trip, not a rider's
+    # search: the trip it materialises, its route, and the feed's integrated bpp config (the rider platform's row has the same
+    # id). The ride copies all three when a driver is assigned. Nothing on every other booking.
+    tripId: Maybe Text
+    routeCode: Maybe Text
+    integratedBppConfigId: Maybe Text
+    isPetRide: Bool
+    preferenceMatchScore: Maybe Double
+    configInExperimentVersions: "[ConfigVersionMap]"
+    coinsRewardedOnGoldTierRide: Maybe Int
+    isAutoAccepted: Maybe Bool
+    isInsured: Bool
+    insuredAmount: Maybe Text
+    exotelDeclinedCallStatusReceivingTime: Maybe UTCTime
+    numberOfLuggages: Maybe Int
+    numberOfCheckInBags: Maybe Int
+    numberOfCabinBags: Maybe Int
+    numberOfPassengers: Maybe Int
+    isPickupOrDestinationEdited: Maybe Bool
+    paymentInstrument: Maybe PaymentInstrument
+    paymentMode: Maybe PaymentMode
+    commission: Maybe HighPrecMoney
+    cancellationDuesCommission: Maybe HighPrecMoney
+    cancellationDuesCommissionTaxBreakup: Maybe TaxBreakup
+    paymentCharge: Maybe HighPrecMoney
+    paymentStatus: Maybe Text # Payment status as last sent by the BAP (init / confirm / PAYMENT_COMPLETED update); echoed back in on_init, on_confirm, on_status, on_update, on_cancel. Nothing = NOT_PAID
+    paymentChargeBearer: Maybe Text
+    discountAmount: Maybe HighPrecMoney
+    fixedPriceIncludedCharges: Maybe [Text]
+    fixedPriceRedemptionMethod: Maybe DriverRedemptionMethod
+    selectedOfferId: Maybe Text # The rider's offer, sent at select, so its texts can be fetched before the rider has a booking
+    displayBookingId: Maybe Text
+    searchTryId: Maybe (Id SearchTry)
+    dqDurationToPickup: Maybe Seconds
+    reconciliationStatus: Maybe Value
+    ledgerWriteMode: Maybe Bool
+    financeInvoiceId: Maybe Text
+    emailDomain: Maybe Text
+    businessEmailDomain: Maybe Text
+    customerLanguage: Maybe Language
+    addOnData: "[AddOnData]"
+    paymentChargeDetails: Maybe PaymentChargeDetails
+    taxRates: Maybe DriverTaxRates
+    riderCallIdentity: Maybe Text
+
+  excludedFields:
+    - merchantId
+
+  beamType:
+    bookingType: BookingType
+    currency: Maybe Currency
+    tripCategory: Maybe TripCategory
+    riderId: Maybe Text
+    vehicleServiceTierName: Maybe Text
+    #estimatedFare: HighPrecMoney
+    paymentMethodId: Maybe Text
+    stopLocationId: Maybe Text
+    distanceToPickup: Maybe HighPrecMeters
+    isScheduled: Maybe Bool
+    merchantOperatingCityId: Maybe Text
+    distanceUnit: Maybe DistanceUnit
+    isDashboardRequest: Maybe Bool
+    configInExperimentVersions: Maybe Value
+    addOnData: Maybe Value
+    paymentChargeDetails: Maybe Value
+    cancellationDuesCommissionTaxBreakup: Maybe Value
+    taxRates: Maybe Value
+    isSafetyPlus : Maybe Bool
+    isInsured: Maybe Bool
+    isPetRide: Maybe Bool
+    billingCategory: Maybe BillingCategory
+    searchTryId: Maybe Text
+
+  beamFields:
+    tripCategory:
+      tripCategory: Maybe TripCategory
+    fromLocation:
+      fromLocationId: Maybe Text
+    stops: {}
+    toLocation:
+      toLocationId: Maybe Text
+    vehicleServiceTier:
+      vehicleVariant: ServiceTierType
+    fareParams:
+      fareParametersId: Text
+    senderDetails:
+      senderId: Maybe (Id RiderDetails)
+      senderName: Maybe Text
+      senderPrimaryExophone: Maybe Text
+    receiverDetails:
+      receiverId: Maybe (Id RiderDetails)
+      receiverName: Maybe Text
+      receiverPrimaryExophone: Maybe Text
+
+  toTType:
+    currency: Just currency|E
+    tripCategory: (Just tripCategory)|E
+    vehicleServiceTierName: (Just vehicleServiceTierName)|E
+    #estimatedFare: Kernel.Prelude.realToFrac|I
+    distanceToPickup: (Kernel.Prelude.realToFrac <$> distanceToPickup)|E
+    isScheduled: (Just isScheduled)|E
+    bookingType: (Kernel.Prelude.fromMaybe Domain.Types.Booking.NormalBooking bookingType)|E
+    fromLocationId: (Just $ Storage.Queries.Transformers.SearchRequest.getLocationId fromLocation)|E
+    toLocationId: Storage.Queries.Transformers.SearchRequest.getLocationId <$> toLocation|E
+    vehicleVariant: vehicleServiceTier|E
+    fareParametersId: Kernel.Types.Id.getId (Domain.Types.FareParameters.id fareParams)|E
+    merchantOperatingCityId: (Just $ Kernel.Types.Id.getId merchantOperatingCityId)|E
+    distanceUnit: Kernel.Prelude.Just|I
+    isDashboardRequest: (Just isDashboardRequest)|E
+    senderId: Kernel.Types.Id.getId <$> (senderDetails <&> Domain.Types.DeliveryPersonDetails.id)|E
+    senderName: (senderDetails <&> Domain.Types.DeliveryPersonDetails.name)|E
+    senderPrimaryExophone: (senderDetails <&> Domain.Types.DeliveryPersonDetails.primaryExophone)|E
+    receiverId: Kernel.Types.Id.getId <$> (receiverDetails <&> Domain.Types.DeliveryPersonDetails.id)|E
+    receiverName: (receiverDetails <&> Domain.Types.DeliveryPersonDetails.name)|E
+    receiverPrimaryExophone: (receiverDetails <&> Domain.Types.DeliveryPersonDetails.primaryExophone)|E
+    configInExperimentVersions: Just $ toJSON configInExperimentVersions|E
+    addOnData: Just $ toJSON addOnData|E
+    paymentChargeDetails: toJSON <$> paymentChargeDetails|E
+    cancellationDuesCommissionTaxBreakup: toJSON <$> cancellationDuesCommissionTaxBreakup|E
+    taxRates: toJSON <$> taxRates|E
+    isSafetyPlus : Just isSafetyPlus|E
+    isInsured: Just isInsured|E
+    isPetRide: Just isPetRide|E
+    billingCategory: Just billingCategory|E
+    searchTryId: (Kernel.Types.Id.getId <$> searchTryId)|E
+    pickupGateId: pickupGateId|E
+
+  intermediateTransformers:
+    fromTType:
+      - tripCategoryResolved: Storage.Queries.Transformers.Booking.getTripCategory bookingType tripCategory|E
+      - mappings: Storage.Queries.LocationMapping.findByEntityId id|EM
+      - fromAndToLocation': Storage.Queries.Transformers.Booking.fromAndToLocation mappings tripCategory id fromLocationId toLocationId providerId merchantOperatingCityId|EM
+      - merchant: Storage.CachedQueries.Merchant.findById (Kernel.Types.Id.Id providerId) >>= fromMaybeM (Kernel.Types.Error.MerchantNotFound providerId)|EM
+      - senderAndReceiverDetails: Storage.Queries.Transformers.Booking.getSenderAndReceiverDetails tripCategory senderId senderName senderPrimaryExophone receiverId receiverName receiverPrimaryExophone|EM
+  fromTType:
+    currency: fromMaybe Kernel.Types.Common.INR currency|E
+    bookingType: Kernel.Prelude.Just bookingType|E
+    tripCategory: tripCategoryResolved|E
+    merchantOperatingCityId: Storage.CachedQueries.Merchant.MerchantOperatingCity.getMerchantOpCityId (Kernel.Types.Id.Id <$> merchantOperatingCityId) merchant bapCity|EM
+    fareParams: 'Storage.Queries.FareParameters.findById (Kernel.Types.Id.Id fareParametersId) >>= fromMaybeM (Kernel.Types.Error.InternalError ("FareParameters not found for booking: " <> show id))|EM'
+    fromLocation: fst fromAndToLocation'|E
+    toLocation: snd fromAndToLocation'|E
+    vehicleServiceTier: vehicleVariant|E
+    stops: Storage.Queries.Transformers.Booking.getStops id hasStops|EM
+    vehicleServiceTierName: fromMaybe (show vehicleVariant) vehicleServiceTierName|E
+    #estimatedFare: Kernel.Prelude.roundToIntegral estimatedFare|E
+    isScheduled: fromMaybe False isScheduled|E
+    distanceToPickup: Kernel.Prelude.roundToIntegral <$> distanceToPickup|E
+    distanceUnit: Kernel.Prelude.fromMaybe Kernel.Types.Common.Meter|I
+    isDashboardRequest: fromMaybe False isDashboardRequest|E
+    senderDetails: fst <$> senderAndReceiverDetails|E
+    receiverDetails: snd <$> senderAndReceiverDetails|E
+    configInExperimentVersions: fromMaybe [] (Kernel.Utils.JSON.valueToMaybe =<< configInExperimentVersions)|E
+    addOnData: fromMaybe [] (Kernel.Utils.JSON.valueToMaybe =<< addOnData)|E
+    paymentChargeDetails: Kernel.Utils.JSON.valueToMaybe =<< paymentChargeDetails|E
+    cancellationDuesCommissionTaxBreakup: Kernel.Utils.JSON.valueToMaybe =<< cancellationDuesCommissionTaxBreakup|E
+    taxRates: Kernel.Utils.JSON.valueToMaybe =<< taxRates|E
+    isSafetyPlus: fromMaybe False isSafetyPlus|E
+    isInsured: fromMaybe False isInsured|E
+    isPetRide: fromMaybe False isPetRide|E
+    billingCategory: fromMaybe SharedLogic.Type.PERSONAL billingCategory|E
+    searchTryId: Kernel.Types.Id.Id <$> searchTryId|E
+    pickupGateId: pickupGateId|E
+
+  sqlType:
+    status: character varying(255)
+    bapId: character varying(255)
+    bapUri: character varying(255)
+    fromLocationId: character varying(36)
+    toLocationId: character varying(36)
+    vehicleVariant: character varying(255)
+    estimatedFare: double precision # numeric
+    estimatedDistance: double precision
+    quoteId: character varying(36)
+    fareParametersId: character varying(36)
+    riderName: character varying(255)
+    primaryExophone: character varying(255)
+    bookingType: character(36)
+    specialZoneOtpCode: character(4)
+    transactionId: character(36)
+    maxEstimatedDistance: double precision
+    distanceToPickup: double precision
+    currency: character varying(255)
+    tollNames: "text[]"
+    tollIds: "text[]"
+    estimateId: character varying(255)
+    configInExperimentVersions: "json"
+    addOnData: "json"
+    paymentChargeDetails: "json"
+    cancellationDuesCommissionTaxBreakup: "json"
+    taxRates: "json"
+    displayBookingId: character varying(25)
+    searchTryId: character varying(36)
+    dqDurationToPickup: bigint
+    pickupGateId: character varying(36)
+    bookingDeposit: double precision # numeric
+    cancellationDuesCommission: double precision # numeric
+    commission: double precision # numeric
+    discountAmount: double precision # numeric
+    estimatedCongestionCharge: double precision # numeric
+    paymentCharge: double precision # numeric
+    tollCharges: double precision # numeric
+
+  default:
+    bookingType: "'NormalBooking'"
+
+  queries:
+    existsByTransactionIdAndStatuses:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - transactionId
+          - in: [status]
+    updateEstimatedDistanceAndFare:
+      kvFunction: updateOneWithKV
+      params: [estimatedFare, estimatedDistance]
+      where: id
+    updateIsPickupOrDestinationEdited:
+      kvFunction: updateOneWithKV
+      params: [isPickupOrDestinationEdited]
+      where: id
+    updateTaxRates:
+      kvFunction: updateOneWithKV
+      params: [taxRates]
+      where: id
+    updateRiderCallIdentity:
+      kvFunction: updateOneWithKV
+      params: [riderCallIdentity]
+      where: id
+    updatePaymentStatus:
+      kvFunction: updateOneWithKV
+      params: [paymentStatus]
+      where: id
+    updateNumberOfPassengers:
+      kvFunction: updateOneWithKV
+      params: [numberOfPassengers]
+      where: id
+
+  constraints:
+    id: PrimaryKey
+    specialZoneOtpCode: "!SecondaryKey" # forcing to be a secondary key
+    quoteId: "!SecondaryKey" # forcing to be a secondary key
+    transactionId: "!SecondaryKey" # forcing to be a secondary key
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
+
+  excludedDefaultQueries:
+    - create
+    - createMany
+    - findByPrimaryKey
+    - updateByPrimaryKey
+
+BookingLocation:
+  derives: "Generic,Show,Eq,Kernel.External.Maps.HasCoordinates.HasCoordinates"
+
+  types:
+    LocationAddress:
+      street: Maybe Text
+      door: Maybe Text
+      city: Maybe Text
+      state: Maybe Text
+      country: Maybe Text
+      building: Maybe Text
+      areaCode: Maybe Text
+      area: Maybe Text
+      instructions: Maybe Text
+      extras: Maybe Text
+      derive': "Generic,Show,Eq"
+    BookingLocationAPIEntity:
+      lat: Double
+      lon: Double
+      street: Maybe Text
+      city: Maybe Text
+      state: Maybe Text
+      country: Maybe Text
+      building: Maybe Text
+      areaCode: Maybe Text
+      area: Maybe Text
+      instructions: Maybe Text
+      extras: Maybe Text
+      derive': "Generic,FromJSON,ToJSON,Show,Data.OpenApi.ToSchema"
+
+  fields:
+    id: Id BookingLocation
+    lat: Double
+    lon: Double
+    address: LocationAddress
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  beamFields:
+    address:
+      street: Maybe Text
+      door: Maybe Text
+      city: Maybe Text
+      state: Maybe Text
+      country: Maybe Text
+      building: Maybe Text
+      areaCode: Maybe Text
+      area: Maybe Text
+      instructions: Maybe Text
+      extras: Maybe Text
+
+  toTType:
+    street: (.street)|I
+    door: (.door)|I
+    city: (.city)|I
+    state: (.state)|I
+    country: (.country)|I
+    building: (.building)|I
+    areaCode: (.areaCode)|I
+    area: (.area)|I
+    instructions: (.instructions)|I
+    extras: (.extras)|I
+
+  fromTType:
+    address: mkLocationAddress
+
+  sqlType:
+    city: character varying(255)
+    state: character varying(255)
+    country: character varying(255)
+    street: character varying(255)
+    building: character varying(255)
+    areaCode: character varying(255)
+    area: character varying(255)
+    door: character varying(255)
+  constraints:
+    id: PrimaryKey
+
+  queries:
+    findById:
+      kvFunction: findOneWithKV
+      where: id
+    updateAddress:
+      kvFunction: updateOneWithKV
+      params: [address]
+      where: id
+
+  excludedDefaultQueries:
+    - createMany
+    - findByPrimaryKey
+    - updateByPrimaryKey

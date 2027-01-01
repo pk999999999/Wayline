@@ -1,0 +1,113 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  TripCategory: Domain.Types.Common
+  ServiceTierType: Domain.Types.Common
+  Area: Lib.Types.SpecialLocation
+  ConsequenceDeduction: Domain.Types.Extra.CancellationConsequenceMatrix
+  CommissionAndTax: Domain.Types.Extra.CancellationConsequenceMatrix
+  CancellationType: Lib.DriverCoins.Types
+  PaymentInstrument: Domain.Types.MerchantPaymentMethod
+  TimeBound: Kernel.Types.TimeBound
+  Centesimal: Kernel.Types.Common
+  ScheduledAcceptanceMode: Domain.Types.Ride
+  CohortJourneyMapping: Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping
+  ConsequenceCollectionMode: Domain.Types.ConsequenceCollectionMode
+
+# One row = "given who was at fault and why, in this city, for this kind of trip — what
+# exactly happens to whom and how it is collected". Replaces the USER_CANCELLATION_DUES
+# and CANCELLATION_COIN_POLICY amount rules; JsonLogic remains only for fault attribution
+# (CANCELLATION_FAULT_VERDICT). The matrix is AUTHORITATIVE: no matching row means no
+# consequences (logged), there is no fallback.
+#
+# Dimensions (null = wildcard), resolved most-specific-wins (see `specificity` in
+# SharedLogic.CancellationConsequence, the ground truth for this ordering):
+#   cohortJourneyMappingId > faultRule > faultVerdict > cancelledBy > tripCategory
+#     > scheduledAcceptanceMode > isAutoAccepted > vehicleServiceTier
+#     > area + paymentInstrument > driverRating band > timeBounds
+# cohortJourneyMappingId is the highest-priority dimension: a cohort-targeted row wins over
+# any non-cohort row it also matches.
+# scheduledAcceptanceMode is not simply booking.isScheduled — see CancellationSignals.effectiveAcceptanceMode.
+# faultVerdict values: show FaultParty (DriverAtFault/CustomerAtFault/SharedFault/NoFault).
+# cancelledBy values: show CancellationType (CancellationByDriver/CancellationByCustomer).
+# faultRule values: names from cancellation_fault_rule_registry (global).
+# paymentInstrument values: show PaymentInstrument (e.g. Cash, UPI).
+# timeBounds (Unbounded = wildcard) gates the row to city-local time windows (peak-hour
+# penalties); a matching bounded row beats an otherwise-identical Unbounded row but never
+# outranks a more specific dimension match.
+# min/maxDriverRating (both null = wildcard) gate the row to a DriverStats.rating band:
+# min is INCLUSIVE, max is EXCLUSIVE (so "< 4.5" and ">= 4.5" rows tile without overlap).
+# An unrated driver only matches rows with no rating band.
+# See docs/backend/design/cancellation-consequence-matrix-plan.md.
+CancellationConsequenceMatrix:
+  tableName: cancellation_consequence_matrix
+  derives: "Generic,Show,ToJSON,FromJSON,Eq"
+
+  fields:
+    id: Id CancellationConsequenceMatrix
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    faultVerdict: Maybe Text
+    faultRule: Maybe Text
+    cancelledBy: Maybe CancellationType
+    tripCategory: Maybe TripCategory
+    scheduledAcceptanceMode: Maybe ScheduledAcceptanceMode # not simply booking.isScheduled — see CancellationSignals.effectiveAcceptanceMode
+    isAutoAccepted: Maybe Bool
+    vehicleServiceTier: Maybe ServiceTierType
+    cohortJourneyMappingId: Maybe (Id CohortJourneyMapping)
+    area: Maybe Area
+    paymentInstrument: Maybe PaymentInstrument
+    minDriverRating: Maybe Centesimal
+    maxDriverRating: Maybe Centesimal
+    timeBounds: TimeBound
+    customerDeduction: Maybe ConsequenceDeduction
+    customerCommissionAndTax: Maybe CommissionAndTax
+    driverDeduction: Maybe ConsequenceDeduction
+    collectionMode: Maybe ConsequenceCollectionMode
+    waiveOffAllowed: Bool
+    maxWaiveOffsPerPeriod: Maybe Int
+    waiveOffPeriodDays: Maybe Int
+    blacklistDriverForRiderSeconds: Maybe Seconds
+    countsTowardDriverCancellationRate: Bool
+    countsTowardCustomerCancellationStats: Bool
+    exemptDashboardBookings: Bool
+    driverNotificationKey: Maybe Text
+    customerNotificationKey: Maybe Text
+    active: Bool
+
+  constraints:
+    id: PrimaryKey
+
+  sqlType:
+    customerDeduction: text
+    customerCommissionAndTax: text
+    driverDeduction: text
+    cancelledBy: text
+    paymentInstrument: text
+    timeBounds: text
+    minDriverRating: double precision
+    maxDriverRating: double precision
+    scheduledAcceptanceMode: text
+
+  # the generator forbids new NOT NULL columns, so the column is nullable and
+  # NULL (all pre-existing rows) reads as Unbounded — the domain type stays total
+  beamType:
+    timeBounds: Maybe TimeBound
+
+  fromTType:
+    timeBounds: Kernel.Prelude.fromMaybe Kernel.Types.TimeBound.Unbounded|I
+
+  toTType:
+    timeBounds: Kernel.Prelude.Just|I
+
+  queries:
+    findAllByMerchantOperatingCityId:
+      kvFunction: findAllWithKV
+      where:
+        merchantOperatingCityId
+
+    updateActiveById:
+      kvFunction: updateOneWithKV
+      params: [active]
+      where:
+        id
