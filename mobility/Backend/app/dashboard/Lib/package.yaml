@@ -1,0 +1,163 @@
+# hpack defaults
+# Ref: https://github.com/sol/hpack#defaults
+
+# Workaround for segfault on macOS
+# https://github.com/NixOS/nixpkgs/issues/149692#issuecomment-1587564664
+# hpack defaults
+# Ref: https://github.com/sol/hpack#defaults
+
+# Workaround for segfault on macOS
+# https://github.com/NixOS/nixpkgs/issues/149692#issuecomment-1587564664
+name: lib-dashboard
+version: 0.1.0.0
+github: "nammayatri/nammayatri"
+license: AllRightsReserved
+author: "nammayatri"
+maintainer: "nammayatri"
+copyright: "2023 Juspay Technologies Private Limited"
+
+flags:
+  Local:
+    description: Enable this flag for faster compile times
+    manual: true
+    default: false
+
+# Metadata used when publishing your package
+# synopsis:            Short description of your package
+# category:            Web
+
+# To avoid duplicated efforts in documentation and dealing with the
+# complications of embedding Haddock markup inside cabal files, it is
+# common to point users to the README.md file.
+description: Please see the README on GitHub at <https://github.com/nammayatri/nammayatri#readme>
+
+default-extensions:
+  - ConstraintKinds
+  - DataKinds
+  - DefaultSignatures
+  - DeriveAnyClass
+  - DeriveFunctor
+  - DeriveGeneric
+  - DerivingStrategies
+  - DuplicateRecordFields
+  - ExplicitNamespaces
+  - FlexibleContexts
+  - FlexibleInstances
+  - FunctionalDependencies
+  - GADTs
+  - LambdaCase
+  - MultiParamTypeClasses
+  - MultiWayIf
+  - NamedFieldPuns
+  - NoImplicitPrelude
+  - OverloadedLabels
+  - OverloadedStrings
+  - PackageImports
+  - PatternSynonyms
+  - PolyKinds
+  - RankNTypes
+  - RecordWildCards
+  - ScopedTypeVariables
+  - StandaloneDeriving
+  - TemplateHaskell
+  - TupleSections
+  - TypeApplications
+  - TypeFamilies
+  - TypeOperators
+  - ViewPatterns
+  - BlockArguments
+  - TypeSynonymInstances
+  - UndecidableInstances
+  - OverloadedRecordDot
+
+dependencies:
+  - aeson
+  - webauthn
+  - crypton
+  - validation
+  - hourglass
+  - hashable
+  - base >= 4.7 && < 5
+  - mobility-core
+  - beckn-spec
+  - cassava
+  - extra
+  - vector
+  - special-zone-a
+  - bytestring
+  - text
+  - time
+  - servant-server
+  - servant-client
+  - servant-openapi3
+  - openapi3
+  - lens
+  - persistent
+  - persistent-postgresql
+  - esqueleto
+  - template-haskell
+  - wai
+  - unordered-containers
+  - containers
+  - singletons
+  - singletons-th
+  - euler-hs
+  - passetto-client
+  - passetto-lib
+  - http-types
+  - random
+  - base32
+  - cryptonite
+  - memory
+  - containers
+  - unordered-containers
+  - cereal
+  - beam-core
+  - beam-mysql
+  - beam-postgres
+  - postgresql-simple
+  - sequelize
+  - uuid
+  - iproute
+  - utils
+ghc-options:
+  - -Wall
+  - -Wcompat
+  - -Werror
+  - -Widentities
+  - -Wunused-imports
+  - -fwrite-ide-info
+  - -hiedir=.hie
+
+library:
+  source-dirs: src
+  ghc-options:
+    - -fhide-source-paths
+    - -Wincomplete-uni-patterns
+  when:
+    - condition: flag(Local)
+      then:
+        ghc-options:
+          - -Wno-incomplete-uni-patterns
+          - -O0
+          - -funfolding-use-threshold20
+          - -fno-cse
+          - -fmax-simplifier-iterations1
+          - -fno-specialise-aggressively
+          - -j4
+      else:
+        ghc-options:
+          - -Wno-incomplete-uni-patterns
+          - -O2
+          - -j4
+  dependencies:
+    - shared-services
+
+tests:
+  # Needs a Redis on localhost (port 6379, or TEST_REDIS_PORT).
+  lib-dashboard-tests:
+    main: Main.hs
+    source-dirs: test
+    dependencies:
+      - lib-dashboard
+      - hspec
