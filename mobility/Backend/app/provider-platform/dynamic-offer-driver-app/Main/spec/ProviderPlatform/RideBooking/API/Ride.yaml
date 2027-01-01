@@ -1,0 +1,108 @@
+imports:
+  Ride: Dashboard.Common
+  LatLong: Kernel.External.Maps.Types
+  CancellationReasonCode: Dashboard.Common.Booking
+
+module: Ride
+
+apis:
+  - POST: # RideStartAPI
+      endpoint: /{rideId}/start
+      auth: ApiAuthV2
+      params:
+        rideId: Id Ride
+      request:
+        type: StartRideReq
+      response:
+        type: APISuccess
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+  - POST: # ActivateScheduledRideAPI
+      endpoint: /{rideId}/scheduled/activate
+      auth: ApiAuthV2
+      params:
+        rideId: Id Ride
+      request:
+        type: ActivateScheduledRideReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: PUBLIC
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+  - POST: # RideEndAPI
+      endpoint: /{rideId}/end
+      auth: ApiAuthV2
+      params:
+        rideId: (Id Ride)
+      request:
+        type: EndRideReq
+      response:
+        type: APISuccess
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+  - GET: # CurrentActiveRideAPI
+      endpoint: /{vehicleNumber}/currentActiveRide
+      auth: ApiAuthV2
+      params:
+        vehicleNumber: Text
+      response:
+        type: (Id Ride)
+  - POST: # RideCancelAPI
+      endpoint: /{rideId}/cancel
+      auth: ApiAuthV2
+      params:
+        rideId: Id Ride
+      request:
+        type: CancelRideReq
+      response:
+        type: APISuccess
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+  - POST: # BookingWithVehicleNumberAndPhoneAPI
+      endpoint: /booking/withVehicleNumberAndPhone
+      auth: ApiAuthV2
+      request:
+        type: BookingWithVehicleAndPhoneReq
+      response:
+        type: BookingWithVehicleAndPhoneRes
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+
+types:
+  StartRideReq:
+    - point: Maybe LatLong
+    - odometerReadingValue: Maybe Centesimal
+    - derive: "'HideSecrets"
+  ActivateScheduledRideReq:
+    - point: LatLong
+    - derive: "'HideSecrets"
+  EndRideReq:
+    - point: Maybe LatLong
+    - odometerReadingValue: Maybe Centesimal
+    - derive: "'HideSecrets"
+  CancelRideReq:
+    - reasonCode: CancellationReasonCode
+    - additionalInfo: Maybe Text
+    - derive: "'HideSecrets"
+  BookingWithVehicleAndPhoneReq:
+    - vehicleNumber: Text
+    - phoneNumber: Text
+    - countryCode: Text
+    - endRideForDriver: Bool
+    - endRideForVehicle: Bool
+    - derive: "'HideSecrets"
+  BookingWithVehicleAndPhoneRes:
+    - driverId: Text
+    - recordType: NewType
+    - derive: "'HideSecrets"

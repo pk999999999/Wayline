@@ -1,0 +1,162 @@
+imports:
+  Person: Dashboard.Common
+  City: Kernel.Types.Beckn.Context
+  Summary: Dashboard.Common
+  StatusRes: API.Types.ProviderPlatform.Fleet.Endpoints.Onboarding
+  FleetOwnerRegisterReqV2: API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2
+  FleetOwnerRegisterResV2: API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2
+  FleetOwnerLoginReqV2: API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2
+  FleetOwnerLoginResV2: API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2
+  FleetType: API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2
+
+module: FleetManagement
+apiPrefix: operator
+
+apis:
+  - GET: # ListFleetsAPI
+      endpoint: /fleets
+      auth: ApiAuthV2
+      query:
+        - isActive: Bool
+        - verified: Bool
+        - enabled: Bool
+        - limit: Int
+        - offset: Int
+        - mbSearchString: Text
+      response:
+        type: FleetInfoRes
+      helperApiExtra:
+        mandatoryQuery:
+          - requestorId: Text
+
+  - POST:
+      endpoint: /fleet/create
+      auditRequestBody: false
+      appServerHandler: custom
+      auth: ApiAuthV2
+      request:
+        type: FleetOwnerLoginReqV2
+      response:
+        type: APISuccess
+      helperApi:
+        - POST:
+            endpoint: /fleet/create
+            auth: ApiAuthV2
+            mandatoryQuery:
+              - requestorId: Text
+            query:
+              - enabled: Bool
+              - dashboardPersonId: Text
+            request:
+              type: FleetOwnerLoginReqV2
+            response:
+              type: FleetOwnerLoginResV2
+  - POST:
+      endpoint: /fleet/register
+      appServerHandler: custom
+      auth: ApiAuthV2
+      request:
+        type: FleetOwnerRegisterReqV2
+      response:
+        type: APISuccess
+      helperApi:
+        - POST:
+            endpoint: /fleet/register
+            auth: ApiAuthV2
+            mandatoryQuery:
+              - requestorId: Text
+            request:
+              type: FleetOwnerRegisterReqV2
+            response:
+              type: FleetOwnerRegisterResV2
+
+  - POST:
+      endpoint: /fleet/link/sendOtp
+      auditRequestBody: false
+      appServerHandler: custom
+      auth: ApiAuthV2
+      request:
+        type: FleetOwnerSendOtpReq
+      response:
+        type: FleetOwnerSendOtpRes
+      helperApiExtra:
+        mandatoryQuery:
+          - requestorId: Text
+        query:
+          - dashboardPersonId: Text
+
+  - POST:
+      endpoint: /fleet/link/verifyOtp
+      auth: ApiAuthV2
+      request:
+        type: FleetOwnerVerifyOtpReq
+      response:
+        type: APISuccess
+      helperApiExtra:
+        mandatoryQuery:
+          - requestorId: Text
+
+  - POST:
+      endpoint: /fleet/{fleetOwnerId}/unlink
+      auth: ApiAuthV2
+      params:
+        fleetOwnerId: Text
+      response:
+        type: APISuccess
+      helperApiExtra:
+        mandatoryQuery:
+          - requestorId: Text
+
+  - POST:
+      endpoint: /fleet/member/association/create
+      appServerHandler: custom
+      auth: ApiAuthV2
+      request:
+        type: FleetMemberAssociationCreateReq
+      response:
+        type: APISuccess
+
+types:
+  FleetInfoRes:
+    - listItem: [FleetInfo]
+    - summary: Summary
+  FleetInfo:
+    - id: Id Person
+    - name: "!Text"
+    - fleetName: "Maybe !Text"
+    - enabled: Bool
+    - isActive: Bool
+    - fleetType: Maybe FleetType
+    - mobileCountryCode: "!Text"
+    - mobileNumber: "!Text"
+    - vehicleCount: Int
+    - verified: Bool
+    - documents: StatusRes
+    - registeredAt: Maybe UTCTime
+  FleetOwnerSendOtpReq:
+    - mobileNumber: Text
+    - mobileCountryCode: Text
+    - fleetId: Maybe (Id Person) # when set, the fleet is found by id and the phone fields are not used to find it
+  FleetOwnerSendOtpRes:
+    - fleetOwnerId: Maybe (Id Person) # the fleet the OTP was sent for; empty when the number has several and one has to be picked
+    - name: "Maybe !Text"
+    - fleets: Maybe [FleetToLink] # set when no OTP was sent: the fleets to pick from, to be sent back as fleetId
+    - derive: "'HideSecrets"
+  FleetToLink:
+    - fleetOwnerId: Id Person
+    - name: "!Text"
+    - derive: "'HideSecrets"
+  FleetOwnerVerifyOtpReq:
+    - fleetOwnerId: Id Person
+    - otp: Text
+    - derive: "'HideSecrets"
+  FleetMemberAssociationCreateReq:
+    - fleetMemberId: Text
+    - fleetOwnerId: Text
+    - enabled: Bool
+    - isFleetOwner: Bool
+    - level: Maybe Int
+    - parentGroupCode: Maybe Text
+    - groupCode: Maybe Text
+    - order: Maybe Int
+    - derive: "'HideSecrets"
