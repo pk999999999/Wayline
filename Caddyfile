@@ -1,0 +1,8 @@
+{$WAYLINE_HOST} {
+    encode gzip
+    header {
+        Content-Security-Policy "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+        Permissions-Policy "geolocation=(self), camera=(), microphone=()"
+    }
+    reverse_proxy app:8000
+}

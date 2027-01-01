@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.env.*
+local.sqlite3*
+.local-key
+source.zip
+providers.env

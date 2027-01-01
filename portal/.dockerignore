@@ -1,0 +1,7 @@
+*
+!dispatch/
+!dispatch/**
+!manage.py
+!health.py
+!requirements.txt
+**/__pycache__/
